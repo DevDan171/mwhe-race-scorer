@@ -295,7 +295,7 @@ export function clearPracticePunches(state: StationState): StationState {
   };
 }
 
-function trackVoid(state: StationState, uuid: string, _createdAt?: string): StationState {
+function trackVoid(state: StationState, uuid: string): StationState {
   if (!state.syncedIds.includes(uuid)) return state;
   if (state.pendingVoidIds.includes(uuid)) return state;
   return { ...state, pendingVoidIds: [...state.pendingVoidIds, uuid] };
@@ -483,7 +483,7 @@ export function voidLatestStart(
       entry.uuid === row.uuid ? { ...entry, voided: true } : entry,
     );
     return {
-      state: trackVoid({ ...state, rowStarts }, row.uuid, row.createdAt),
+      state: trackVoid({ ...state, rowStarts }, row.uuid),
       label: `Row ${row.row}`,
     };
   }
@@ -492,7 +492,7 @@ export function voidLatestStart(
       entry.uuid === rider.uuid ? { ...entry, voided: true } : entry,
     );
     return {
-      state: trackVoid({ ...state, riderStarts }, rider.uuid, rider.createdAt),
+      state: trackVoid({ ...state, riderStarts }, rider.uuid),
       label: `#${rider.riderNumber}`,
     };
   }
@@ -510,7 +510,7 @@ export function voidLatestPunch(
     const punches = state.punches.slice();
     punches[index] = next;
     return {
-      state: trackVoid({ ...state, punches }, next.uuid, next.createdAt),
+      state: trackVoid({ ...state, punches }, next.uuid),
       punch: next,
     };
   }

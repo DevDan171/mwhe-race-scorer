@@ -604,7 +604,10 @@ describe("scoreRace", () => {
         riders: [alex],
         startTimes: [makeStart(1)],
         punches: [
-          { ...makePunch({ n: 1, riderNumber: 1, checkId: "cp1", offsetSeconds: 60 }), practice: true },
+          {
+            ...makePunch({ n: 1, riderNumber: 1, checkId: "cp1", offsetSeconds: 60 }),
+            practice: true,
+          },
         ],
       }),
     );

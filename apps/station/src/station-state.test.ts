@@ -469,7 +469,9 @@ describe("start and finish stations", () => {
     if (!practicing.ok) throw new Error("expected a practice punch");
     expect(practicing.punch.practice).toBe(true);
     expect(unsyncedCount(practicing.state)).toBe(1);
-    expect(exportPunchQr(practicing.state, LATER).join("")).not.toContain('"riderNumber":8');
+    expect(exportPunchQr(practicing.state, LATER).join("")).not.toContain(
+      '"riderNumber":8',
+    );
     expect(exportPunchQr(practicing.state, LATER).join("")).toContain('"riderNumber":7');
   });
 
