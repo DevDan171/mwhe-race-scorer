@@ -31,6 +31,7 @@ describe("sync sqlite", () => {
           rosterVersion: 1,
           role: "check",
           startRows: [],
+          revoked: false,
         },
       ],
       punches: [

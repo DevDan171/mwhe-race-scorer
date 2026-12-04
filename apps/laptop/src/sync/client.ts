@@ -29,6 +29,7 @@ export interface SyncClient {
   setStationUpdate(manifest: StationUpdateManifest, apkBase64: string): Promise<void>;
   addPaperPunch(punch: Punch): Promise<SyncView>;
   voidPunch(uuid: string): Promise<SyncView>;
+  forgetStation(pairingId: string): Promise<SyncView>;
 }
 
 export function wrapHost(host: SyncHost): SyncClient {
@@ -48,6 +49,7 @@ export function wrapHost(host: SyncHost): SyncClient {
     },
     addPaperPunch: async (punch) => host.addPaperPunch(punch),
     voidPunch: async (uuid) => host.voidPunch(uuid),
+    forgetStation: async (pairingId) => host.forgetStation(pairingId),
   };
 }
 
@@ -68,6 +70,7 @@ export function createHttpSyncClient(): SyncClient {
       post<void>("/__mwhe/station-apk", { manifest, apkBase64 }),
     addPaperPunch: (punch) => post("/__mwhe/paper", { punch }),
     voidPunch: (uuid) => post("/__mwhe/void", { uuid }),
+    forgetStation: (pairingId) => post("/__mwhe/forget", { pairingId }),
   };
 }
 
@@ -89,6 +92,7 @@ export async function createTauriSyncClient(): Promise<SyncClient> {
       invoke("sync_set_station_apk", { manifest, apkBase64 }),
     addPaperPunch: (punch) => invoke("sync_add_punch", { punch }),
     voidPunch: (uuid) => invoke("sync_void_punch", { uuid }),
+    forgetStation: (pairingId) => invoke("sync_forget_station", { pairingId }),
   };
 }
 

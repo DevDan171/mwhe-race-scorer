@@ -172,6 +172,9 @@ function dispatch(
   if (path === "/__mwhe/void") {
     return { status: 200, body: host.voidPunch(String(body.uuid ?? "")) };
   }
+  if (path === "/__mwhe/forget") {
+    return { status: 200, body: host.forgetStation(String(body.pairingId ?? "")) };
+  }
   return { status: 404, body: { message: "Unknown station request." } };
 }
 

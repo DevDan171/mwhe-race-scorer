@@ -33,6 +33,8 @@ pub struct Station {
     pub role: String,
     #[serde(default)]
     pub start_rows: Vec<StartRowBrief>,
+    #[serde(default)]
+    pub revoked: bool,
 }
 
 fn role_check() -> String {
@@ -380,6 +382,7 @@ impl Hub {
             roster_version: 0,
             role: input.role.clone(),
             start_rows: input.start_rows.clone(),
+            revoked: false,
         });
         Ok(payload)
     }
@@ -479,6 +482,16 @@ impl Hub {
         Ok(())
     }
 
+    pub fn forget_station(&mut self, pairing_id: &str) -> Result<(), String> {
+        let station = self
+            .stations
+            .iter_mut()
+            .find(|station| station.pairing_id == pairing_id)
+            .ok_or_else(|| "That phone is not paired.".to_string())?;
+        station.revoked = true;
+        Ok(())
+    }
+
     pub fn set_row_clock(&mut self, start: Value) -> Result<(), String> {
         let parsed: RowStart = serde_json::from_value(start).map_err(|_| "That row start was not understood.".to_string())?;
         self.row_starts = merge_row_starts(self.row_starts.clone(), &[parsed]);
@@ -530,6 +543,9 @@ impl Hub {
             return bad("The phone's check-in was not understood.");
         }
         let station = &self.stations[index];
+        if station.revoked {
+            return forgotten();
+        }
         if hello.event_id != station.event_id || hello.race_id != station.race_id || hello.check_id != station.check_id {
             return conflict("This code was made for a different check.");
         }
@@ -579,6 +595,9 @@ impl Hub {
             return bad("The punch upload was not understood.");
         }
         let station = &self.stations[index];
+        if station.revoked {
+            return forgotten();
+        }
         if message.event_id != station.event_id {
             return conflict("These punches are for a different event.");
         }
@@ -969,6 +988,16 @@ fn bad(message: &str) -> HttpReply {
     }
 }
 
+fn forgotten() -> HttpReply {
+    HttpReply {
+        status: 409,
+        body: error_body(
+            "station_revoked",
+            "This phone was forgotten on the laptop. Scan a new code. Punches on this phone were not deleted.",
+        ),
+    }
+}
+
 fn conflict(message: &str) -> HttpReply {
     HttpReply {
         status: 409,
@@ -1185,6 +1214,7 @@ mod tests {
             roster_version: 0,
             role: "check".into(),
             start_rows: Vec::new(),
+            revoked: false,
         }
     }
 
@@ -1320,5 +1350,43 @@ mod tests {
         assert_eq!(manifest["url"], "/sync/station-apk");
         assert_eq!(manifest["sha256"], sha);
         assert_eq!(hub.station_update_apk().unwrap(), apk);
+    }
+
+    #[test]
+    fn forgetting_a_phone_keeps_punches_and_rejects_the_old_secret() {
+        let mut hub = Hub::new("0.4.0");
+        hub.stations.push(station(secret()));
+        let hello = json!({
+            "schemaVersion": 1,
+            "type": "station_hello",
+            "deviceId": "00000000-0000-4000-8000-0000000000d1",
+            "eventId": "evt-1",
+            "raceId": "race-1",
+            "checkId": "cp1",
+            "appVersion": "0.4.0",
+            "deviceNow": "2026-06-14T15:00:00.000Z",
+            "batteryPercent": 80,
+            "rosterVersion": 0
+        });
+        let paired = hub.handle(
+            "POST",
+            "/sync/pair",
+            Some(&format!("Bearer {}", secret())),
+            Some(hello.clone()),
+            "2026-06-14T15:00:00.000Z",
+        );
+        assert_eq!(paired.status, 200);
+        hub.forget_station("00000000-0000-4000-8000-0000000000a1").unwrap();
+        assert!(hub.stations[0].revoked);
+        let refused = hub.handle(
+            "POST",
+            "/sync/pair",
+            Some(&format!("Bearer {}", secret())),
+            Some(hello),
+            "2026-06-14T15:01:00.000Z",
+        );
+        assert_eq!(refused.status, 409);
+        assert!(refused.body["error"] == "station_revoked");
+        assert!(refused.body.to_string().contains("were not deleted"));
     }
 }

@@ -3,6 +3,7 @@ import {
   formatClockOffset,
   readRosterFrames,
   stationPairingSchema,
+  type StationPairing,
   type StationUpdateManifest,
 } from "@mwhe/core";
 import { useEffect, useRef, useState } from "react";
@@ -10,8 +11,10 @@ import { useEffect, useRef, useState } from "react";
 import { setStationAwake } from "./keep-awake";
 import { QrCamera } from "./qr-camera";
 import { QrImage } from "./qr-image";
+import { confirmSaved } from "./feedback";
 import { launchStationInstaller } from "./install-apk";
 import { Keypad } from "./screens/Keypad";
+import { ConfirmRole, ResetScreen } from "./screens/Reset";
 import { StartBoard } from "./screens/Start";
 import { downloadStationApk, findStationUpdate, stationBuildIsDebug } from "./updates";
 import { openStationStorage, type KvStorage } from "./storage";
@@ -24,16 +27,22 @@ import {
   goLive,
   goLiveBlock,
   importRosterQr,
+  archiveStation,
   loadStation,
   lockSetup,
   persistStation,
   recordRiderStart,
   recordRowGo,
+  resetAllowed,
+  resetStation,
+  savedStationExists,
+  setBeepOnSave,
   riderLabel,
   setDoubleTapWindow,
   stationRole,
   voidLatestPunch,
   voidLatestStart,
+  unsyncedCount,
   type StationState,
 } from "./station-state";
 import { syncWithHub } from "./sync";
@@ -62,6 +71,10 @@ export function App() {
   const [updateOffer, setUpdateOffer] = useState<StationUpdateManifest | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [debugBuild, setDebugBuild] = useState(false);
+  const [pendingPair, setPendingPair] = useState<StationPairing | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetWord, setResetWord] = useState("");
+  const [codesShown, setCodesShown] = useState(false);
   const digitsRef = useRef(digits);
   digitsRef.current = digits;
 
@@ -70,11 +83,19 @@ export function App() {
     void (async () => {
       try {
         const storage = await openStationStorage();
+        const restored = await savedStationExists(storage);
         const loaded = await loadStation(storage);
         if (cancelled) return;
         storageRef.current = storage;
         stateRef.current = loaded;
         setState(loaded);
+        if (restored) {
+          const count =
+            loaded.punches.length + loaded.rowStarts.length + loaded.riderStarts.length;
+          if (count > 0) {
+            setNotice(count === 1 ? "Restored 1 punch" : `Restored ${count} punches`);
+          }
+        }
       } catch (caught) {
         if (!cancelled)
           setBootError(
@@ -171,6 +192,7 @@ export function App() {
     let savedLabel: string | null = null;
     let savedFlash: string | null = null;
     let warned = false;
+    let beep = false;
     setBusy(true);
     try {
       await commit((current) => {
@@ -188,6 +210,7 @@ export function App() {
         savedFlash = decision.unknown
           ? `${decision.punch.riderNumber}\nNot on roster\nSaved`
           : `${decision.punch.riderNumber}\nSaved`;
+        beep = decision.state.settings.beepOnSave;
         return decision.state;
       });
       if (savedFlash) {
@@ -196,7 +219,8 @@ export function App() {
         setError(null);
         setNotice(savedLabel);
         setFlash(savedFlash);
-        window.setTimeout(() => setFlash(null), 600);
+        confirmSaved(beep);
+        window.setTimeout(() => setFlash(null), 250);
       } else if (warned) {
         setDoubleTap(entered);
       } else {
@@ -213,6 +237,7 @@ export function App() {
     if (busy) return;
     let saved = false;
     let warned = false;
+    let beep = false;
     setBusy(true);
     try {
       await commit((current) => {
@@ -222,9 +247,11 @@ export function App() {
           return current;
         }
         saved = true;
+        beep = decision.state.settings.beepOnSave;
         setNotice(`${decision.label} go saved.`);
         setFlash(`${decision.label}\nGo`);
-        window.setTimeout(() => setFlash(null), 600);
+        confirmSaved(beep);
+        window.setTimeout(() => setFlash(null), 250);
         return decision.state;
       });
       if (saved) {
@@ -247,6 +274,7 @@ export function App() {
     const entered = digitsRef.current;
     let saved = false;
     let warned = false;
+    let beep = false;
     setBusy(true);
     try {
       await commit((current) => {
@@ -261,13 +289,15 @@ export function App() {
           return current;
         }
         saved = true;
+        beep = decision.state.settings.beepOnSave;
         setNotice(
           decision.unknown
             ? `${decision.label} is not on the roster. Start saved anyway.`
             : `${decision.label} start saved.`,
         );
         setFlash(`${decision.label}\nStart`);
-        window.setTimeout(() => setFlash(null), 600);
+        confirmSaved(beep);
+        window.setTimeout(() => setFlash(null), 250);
         return decision.state;
       });
       if (saved) {
@@ -289,17 +319,45 @@ export function App() {
   async function applyPairing(text: string) {
     const parsed = stationPairingSchema.safeParse(JSON.parse(text));
     if (!parsed.success) throw new Error("That is not a station code from the laptop.");
-    await commit((current) =>
-      lockSetup(current, parsed.data, new Date().toISOString(), APP_VERSION),
-    );
+    if (stateRef.current?.setup) {
+      throw new Error("Reset this phone before pairing it again.");
+    }
+    setPendingPair(parsed.data);
     setCamera(null);
     setPaste("");
+  }
+
+  async function confirmPair() {
+    if (!pendingPair) return;
+    const pairing = pendingPair;
+    await commit((current) =>
+      lockSetup(current, pairing, new Date().toISOString(), APP_VERSION),
+    );
+    setPendingPair(null);
     setNotice(
-      parsed.data.role === "start"
-        ? "This phone is locked as the start station."
-        : parsed.data.role === "finish"
-          ? "This phone is locked as the finish."
-          : "This phone is locked to that check.",
+      pairing.role === "start"
+        ? "This phone is paired as the start."
+        : pairing.role === "finish"
+          ? "This phone is paired as the finish."
+          : `This phone is paired to ${pairing.checkName}.`,
+    );
+  }
+
+  async function resetPhone() {
+    const current = stateRef.current;
+    const storage = storageRef.current;
+    if (!current || !storage) return;
+    if (!resetAllowed(current, codesShown)) {
+      setError("Sync or show punch codes before resetting this phone.");
+      return;
+    }
+    await archiveStation(storage, current);
+    await commit((latest) => resetStation(latest, codesShown));
+    setResetOpen(false);
+    setResetWord("");
+    setCodesShown(false);
+    setNotice(
+      "This phone can pair again. The old times stay in an archive on this phone.",
     );
   }
 
@@ -377,6 +435,12 @@ export function App() {
       </header>
       {error ? <p className="banner bad">{error}</p> : null}
       {offsetWarn ? <p className="banner warn">{offsetWarn}</p> : null}
+      {state.setup?.revoked && !resetOpen ? (
+        <p className="banner bad">
+          The laptop forgot this phone. Punches on this phone were not deleted. Reset it,
+          then scan a new code.
+        </p>
+      ) : null}
       {notice ? <p className="banner ok">{notice}</p> : null}
       {debugBuild && !state.live ? (
         <p className="banner warn">
@@ -398,6 +462,7 @@ export function App() {
             disabled={updateBusy}
             onClick={() => {
               void (async () => {
+                if (stateRef.current?.live) return;
                 setUpdateBusy(true);
                 try {
                   const bytes = await downloadStationApk(
@@ -428,7 +493,51 @@ export function App() {
         </section>
       ) : null}
 
-      {!state.setup ? (
+      {resetOpen ? (
+        <>
+          <ResetScreen
+            state={state}
+            word={resetWord}
+            codesShown={codesShown}
+            busy={busy}
+            onWord={setResetWord}
+            onSync={() => void syncNow()}
+            onShowCodes={() => setCodesShown(true)}
+            onReset={() => void resetPhone()}
+            onClose={() => setResetOpen(false)}
+            onBeep={(value) => {
+              void commit((current) => setBeepOnSave(current, value));
+            }}
+          />
+          {codesShown ? (
+            <section className="stack">
+              <h2>Punch codes for the laptop</h2>
+              <QrImage
+                text={
+                  state.setup
+                    ? ((state.setup.role === "start"
+                        ? exportStartQr(state, new Date().toISOString())
+                        : exportPunchQr(state, new Date().toISOString()))[0] ?? "")
+                    : ""
+                }
+              />
+            </section>
+          ) : null}
+        </>
+      ) : null}
+
+      {!resetOpen && pendingPair && !state.setup ? (
+        <ConfirmRole
+          role={pendingPair.role ?? "check"}
+          checkName={pendingPair.checkName}
+          raceName={pendingPair.raceName}
+          eventName={pendingPair.eventName}
+          onConfirm={() => void confirmPair()}
+          onCancel={() => setPendingPair(null)}
+        />
+      ) : null}
+
+      {!resetOpen && !pendingPair && !state.setup ? (
         <section className="stack">
           <h1>Set up this check</h1>
           <p>Scan the code on the laptop. This phone then stays on that check.</p>
@@ -472,7 +581,7 @@ export function App() {
         </section>
       ) : null}
 
-      {state.setup && !state.live ? (
+      {!resetOpen && state.setup && !state.live ? (
         <section className="stack">
           <h1>{state.setup.checkName}</h1>
           <p>
@@ -547,27 +656,50 @@ export function App() {
             >
               Start over
             </button>
-          ) : (
+          ) : null}
+          <button type="button" className="wide alt" onClick={() => setResetOpen(true)}>
+            Reset and pair again
+          </button>
+          {state.punches.length + state.rowStarts.length + state.riderStarts.length >
+          0 ? (
             <p>
-              {state.setup.role === "start"
-                ? state.rowStarts.length + state.riderStarts.length
-                : state.punches.length}{" "}
-              times are already on this phone.
+              {(() => {
+                const count =
+                  state.setup.role === "start"
+                    ? state.rowStarts.length + state.riderStarts.length
+                    : state.punches.length;
+                return `${count} ${count === 1 ? "time is" : "times are"} already on this phone.`;
+              })()}
             </p>
-          )}
+          ) : null}
         </section>
       ) : null}
 
-      {state.setup && state.live ? (
+      {!resetOpen && state.setup && state.live ? (
         <>
           <p className="muted">
-            {stationRole(state) === "start"
-              ? state.rowStarts.filter((entry) => !entry.voided).length +
-                state.riderStarts.filter((entry) => !entry.voided).length
-              : activePunchCount(state)}{" "}
-            {stationRole(state) === "start" ? "starts" : "punches"} · roster v
-            {state.roster?.version ?? 0}
-            {state.lastSyncAt ? "" : " · not synced yet"}
+            {(() => {
+              const count =
+                stationRole(state) === "start"
+                  ? state.rowStarts.filter((entry) => !entry.voided).length +
+                    state.riderStarts.filter((entry) => !entry.voided).length
+                  : activePunchCount(state);
+              const noun =
+                stationRole(state) === "start"
+                  ? count === 1
+                    ? "start"
+                    : "starts"
+                  : count === 1
+                    ? "punch"
+                    : "punches";
+              return `${count} ${noun}`;
+            })()}{" "}
+            · roster v{state.roster?.version ?? 0}
+            {" · "}
+            {unsyncedCount(state) === 0
+              ? "all on the laptop"
+              : `${unsyncedCount(state)} not on the laptop`}
+            {offsetWarn ? " · clock needs review" : ""}
           </p>
           {panel === "punch" && stationRole(state) === "start" ? (
             <StartBoard
@@ -711,6 +843,13 @@ export function App() {
               >
                 Pause this check
               </button>
+              <button
+                type="button"
+                className="wide alt"
+                onClick={() => setResetOpen(true)}
+              >
+                Reset and pair again
+              </button>
             </section>
           ) : null}
           <nav className="tabs" aria-label="Station">
@@ -782,14 +921,21 @@ export function App() {
               type="button"
               className="wide"
               onClick={() => {
-                void commit((current) =>
-                  current.setup?.role === "start"
-                    ? (voidLatestStart(current)?.state ?? current)
-                    : (voidLatestPunch(current)?.state ?? current),
-                )
+                let redo = "";
+                void commit((current) => {
+                  if (current.setup?.role === "start") {
+                    const undone = voidLatestStart(current);
+                    redo = undone?.label.startsWith("#") ? undone.label.slice(1) : "";
+                    return undone?.state ?? current;
+                  }
+                  const undone = voidLatestPunch(current);
+                  redo = undone ? String(undone.punch.riderNumber) : "";
+                  return undone?.state ?? current;
+                })
                   .then(() => {
                     setUndoOpen(false);
-                    setNotice("Last punch voided.");
+                    if (redo) setDigits(redo);
+                    setNotice("Voided. Correct the number, then save it again.");
                   })
                   .catch((caught) =>
                     setError(

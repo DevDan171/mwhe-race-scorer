@@ -165,7 +165,7 @@ The QR code on the laptop. `hubUrl`, event, race, check, a 64-character hex `pai
 
 ### `station_hello`
 
-Phone to laptop after the scan, on `POST /sync/pair`, with `Authorization: Bearer <pairingSecret>`. The laptop answers with `station_hello_ack`. `goLiveAllowed` is false, and `reason` is `app_version_mismatch`, when the versions differ. The punches are still accepted later so a late sync is not dropped. The phone is just not allowed to start recording.
+Phone to laptop after the scan, on `POST /sync/pair`, with `Authorization: Bearer <pairingSecret>`. The laptop answers with `station_hello_ack`. `goLiveAllowed` is false, and `reason` is `app_version_mismatch`, when the versions differ. The punches are still accepted later so a late sync is not dropped. The phone is just not allowed to start recording. A forgotten pairing answers `409` with `error: station_revoked`. The phone keeps its punches. `schemaVersion` stays 1. `revoked` on a stored station defaults to false, so older hub files still load.
 
 ### `roster_sync`
 

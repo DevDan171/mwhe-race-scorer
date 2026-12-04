@@ -17,9 +17,16 @@ import {
   freshStation,
   goLive,
   importRosterQr,
+  applyHelloAck,
+  applySyncResult,
+  archiveStation,
   loadStation,
   lockSetup,
+  markRevoked,
   persistStation,
+  resetAllowed,
+  resetStation,
+  unsyncedCount,
   recordRiderStart,
   recordRowGo,
   setDoubleTapWindow,
@@ -265,5 +272,102 @@ describe("start and finish stations", () => {
     if (!saved.ok) return;
     expect(saved.punch.checkId).toBe("finish");
     expect(live.setup?.role).toBe("finish");
+  });
+
+  it("counts punches after a hello until the punch push succeeds", () => {
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    const helloed = applyHelloAck(saved.state, {
+      schemaVersion: 1,
+      type: "station_hello_ack",
+      hubVersion: "0.4.0",
+      laptopNow: LATER,
+      clockOffsetMs: 0,
+      clockOffsetWarnMs: 2000,
+      goLiveAllowed: true,
+      reason: null,
+      rosterDeltas: [],
+    });
+    expect(helloed.lastSyncAt).toBeNull();
+    expect(unsyncedCount(helloed)).toBe(1);
+    const synced = applySyncResult(helloed, {
+      schemaVersion: 1,
+      type: "sync_result",
+      hubVersion: "0.4.0",
+      laptopNow: LATER,
+      clockOffsetMs: 0,
+      clockOffsetWarnMs: 2000,
+      goLiveAllowed: true,
+      reason: null,
+      accepted: 1,
+      duplicates: 0,
+      voidsApplied: 0,
+      rosterDeltas: [],
+    });
+    expect(unsyncedCount(synced)).toBe(0);
+    const later = decidePunch(synced, "8", "2026-06-14T15:02:00.000Z", false);
+    if (!later.ok) throw new Error("expected a later punch");
+    expect(unsyncedCount(later.state)).toBe(1);
+    const undone = voidLatestPunch(synced);
+    expect(undone?.state.pendingVoidIds).toEqual([synced.punches[0]?.uuid]);
+    expect(unsyncedCount(undone?.state ?? synced)).toBe(1);
+  });
+
+  it("blocks reset while punches are unsynced unless the codes were shown", async () => {
+    const storage = memoryStorage();
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    expect(resetAllowed(saved.state, false)).toBe(false);
+    expect(() => resetStation(saved.state, false)).toThrow(/show punch codes/i);
+    await archiveStation(storage, saved.state);
+    const reset = resetStation(saved.state, true);
+    expect(reset.deviceId).toBe(DEVICE);
+    expect(reset.setup).toBeNull();
+    expect(reset.punches).toEqual([]);
+    expect(reset.settings.doubleTapWindowMs).toBe(saved.state.settings.doubleTapWindowMs);
+    await persistStation(storage, reset);
+    const reopened = await loadStation(storage, () => "new-device");
+    expect(reopened.deviceId).toBe(DEVICE);
+    expect(reopened.punches).toEqual([]);
+    const archived = Object.entries(storage.dump()).find(([key]) =>
+      key.startsWith("station-archive-"),
+    );
+    expect(archived?.[1]).toContain('"riderNumber":7');
+    expect(storage.dump()["station-state"]).not.toContain('"riderNumber":7');
+  });
+
+  it("re-pairs the same phone onto a new code after reset", () => {
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    const cleared = resetStation(saved.state, true);
+    const next = createPairing(emptySyncHub("0.4.0"), {
+      hubUrl: "http://127.0.0.1:8788",
+      eventId: "evt-1",
+      eventName: "Gnaw Bone",
+      raceId: "race-1",
+      raceName: "Championship",
+      checkId: "finish",
+      checkName: "Finish",
+      role: "finish",
+      now: LATER,
+      secret: "99".repeat(32),
+      pairingId: "00000000-0000-4000-8000-0000000000b2",
+    }).payload;
+    const locked = lockSetup(cleared, next, LATER, "0.4.0");
+    expect(locked.deviceId).toBe(DEVICE);
+    expect(locked.setup?.role).toBe("finish");
+    expect(locked.setup?.pairingSecret).toBe("99".repeat(32));
+    expect(locked.punches).toEqual([]);
+    expect(locked.setup?.revoked).toBe(false);
+  });
+
+  it("marks a phone revoked without deleting its punches", () => {
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    const revoked = markRevoked(saved.state);
+    expect(revoked.live).toBe(false);
+    expect(revoked.setup?.revoked).toBe(true);
+    expect(revoked.punches).toEqual(saved.state.punches);
+    expect(revoked.deviceId).toBe(DEVICE);
   });
 });

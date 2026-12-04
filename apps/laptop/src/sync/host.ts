@@ -7,6 +7,7 @@ import {
   dedupeRowStarts,
   emptySyncHub,
   encodeRosterQr,
+  forgetStation,
   handleSyncRequest,
   hubFromStored,
   mergePunches,
@@ -74,6 +75,7 @@ export interface SyncHost {
   setRowClock(start: RowStart): SyncView;
   voidRowStart(uuid: string): SyncView;
   voidRiderStart(uuid: string): SyncView;
+  forgetStation(pairingId: string): SyncView;
   setStationUpdate(manifest: StationUpdateManifest, apk: Uint8Array): void;
   addPaperPunch(punch: Punch): SyncView;
   voidPunch(uuid: string): SyncView;
@@ -208,6 +210,10 @@ export function createSyncHost(
     },
     voidRiderStart(uuid) {
       hub = voidRiderStart(hub, uuid);
+      return view();
+    },
+    forgetStation(pairingId) {
+      hub = forgetStation(hub, pairingId);
       return view();
     },
     setStationUpdate(manifest, apk) {

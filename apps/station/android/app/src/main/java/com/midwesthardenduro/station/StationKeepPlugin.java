@@ -20,8 +20,15 @@ import com.getcapacitor.annotation.PermissionCallback;
     permissions = { @Permission(strings = { Manifest.permission.CAMERA }, alias = "camera") }
 )
 public class StationKeepPlugin extends Plugin {
+    private static volatile boolean recording = false;
+
+    public static boolean isRecording() {
+        return recording;
+    }
+
     @PluginMethod
     public void start(PluginCall call) {
+        recording = true;
         String title = call.getString("title", "MWHE Station is recording");
         String body = call.getString("body", "Punches stay on this phone.");
         Intent intent = new Intent(getContext(), StationForegroundService.class);
@@ -43,6 +50,7 @@ public class StationKeepPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
+        recording = false;
         getContext().stopService(new Intent(getContext(), StationForegroundService.class));
         if (getActivity() != null) {
             getActivity().runOnUiThread(() -> getActivity()
@@ -75,6 +83,9 @@ public class StationKeepPlugin extends Plugin {
         PowerManager manager = (PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
         String pkg = getContext().getPackageName();
         if (manager != null && !manager.isIgnoringBatteryOptimizations(pkg)) {
+            android.content.SharedPreferences prefs = getContext().getSharedPreferences("mwhe-station", 0);
+            if (prefs.getBoolean("batteryPrompted", false)) return;
+            prefs.edit().putBoolean("batteryPrompted", true).apply();
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
             intent.setData(Uri.parse("package:" + pkg));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

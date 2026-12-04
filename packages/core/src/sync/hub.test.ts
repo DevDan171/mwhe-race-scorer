@@ -11,6 +11,7 @@ import {
   applyPunchPush,
   createPairing,
   emptySyncHub,
+  forgetStation,
   handleSyncRequest,
   newPairingSecret,
   setRoster,
@@ -216,6 +217,61 @@ describe("sync hub", () => {
     );
     expect(result.status).toBe(400);
     expect(result.hub.punches).toHaveLength(0);
+  });
+
+  it("forgets a phone, keeps punches already received, and refuses the old secret", () => {
+    const hub = applyHello(pairedHub(), SECRET, hello(), NOW).hub;
+    const punch = {
+      ...makePunch({ n: 6, riderNumber: 1, checkId: "cp2" }),
+      deviceId: DEVICE,
+      eventId: "evt-1",
+    };
+    const stored = applyPunchPush(
+      hub,
+      SECRET,
+      {
+        schemaVersion: SCHEMA_VERSION,
+        type: "push_punches",
+        deviceId: DEVICE,
+        eventId: "evt-1",
+        checkId: "cp2",
+        sentAt: NOW,
+        punches: [punch],
+      },
+      NOW,
+    ).hub;
+    const forgotten = forgetStation(stored, PAIRING_ID);
+    expect(forgotten.punches).toHaveLength(1);
+    expect(forgotten.stations[0]?.revoked).toBe(true);
+    const refused = applyHello(forgotten, SECRET, hello(), NOW);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: "station_revoked" });
+    expect(JSON.stringify(refused.body)).toContain("were not deleted");
+    expect(refused.hub.punches).toHaveLength(1);
+    const replacement = createPairing(forgotten, {
+      hubUrl: "http://192.168.4.20:8788/",
+      eventId: "evt-1",
+      eventName: "Gnaw Bone",
+      raceId: "race-1",
+      raceName: "Championship",
+      checkId: "finish",
+      checkName: "Finish",
+      role: "finish",
+      now: NOW,
+      secret: "ef".repeat(32),
+      pairingId: "00000000-0000-4000-8000-0000000000b9",
+    });
+    const again = applyHello(
+      replacement.hub,
+      "ef".repeat(32),
+      { ...hello(), checkId: "finish" },
+      NOW,
+    );
+    expect(again.status).toBe(200);
+    expect(
+      again.hub.stations.find((station) => station.pairingId === PAIRING_ID)?.revoked,
+    ).toBe(true);
+    expect(again.hub.punches).toHaveLength(1);
   });
 
   it("rejects a body that carries a contact field", () => {
