@@ -17,6 +17,9 @@ export function ResetScreen({
   onFullReset,
   onClose,
   onBeep,
+  pin,
+  pinOk,
+  onPin,
 }: {
   state: StationState;
   word: string;
@@ -24,8 +27,11 @@ export function ResetScreen({
   codesShown: boolean;
   fullReady: boolean;
   busy: boolean;
+  pin: string;
+  pinOk: boolean;
   onWord: (value: string) => void;
   onEraseWord: (value: string) => void;
+  onPin: (value: string) => void;
   onSync: () => void;
   onShowCodes: () => void;
   onReset: () => void;
@@ -35,9 +41,15 @@ export function ResetScreen({
   onBeep: (value: boolean) => void;
 }) {
   const waiting = unsyncedCount(state);
+  const pinOn = Boolean(state.setup?.adminPinHash);
   const allowed =
-    resetAllowed(state, codesShown) && word.trim().toUpperCase() === "RESET";
-  const eraseAllowed = fullReady && eraseWord.trim().toUpperCase() === "ERASE";
+    resetAllowed(state, codesShown) &&
+    (pinOn ? pinOk : word.trim().toUpperCase() === "RESET");
+  const eraseWordNeeded = waiting > 0 || !pinOn;
+  const eraseAllowed =
+    fullReady &&
+    (pinOn ? pinOk : true) &&
+    (!eraseWordNeeded || eraseWord.trim().toUpperCase() === "ERASE");
   const role = state.setup?.role ?? "check";
   return (
     <section className="stack">
@@ -79,15 +91,31 @@ export function ResetScreen({
         />
       </label>
       <h2>Reset and pair again</h2>
-      <p>Type RESET. This is not undo. A copy of these times stays on this phone.</p>
-      <label className="field">
-        Type RESET
-        <input
-          value={word}
-          onChange={(event) => onWord(event.target.value)}
-          autoCapitalize="characters"
-        />
-      </label>
+      <p>
+        {pinOn
+          ? "Enter the laptop PIN. This is not undo. A copy of these times stays on this phone."
+          : "Type RESET. This is not undo. A copy of these times stays on this phone."}
+      </p>
+      {pinOn ? (
+        <label className="field">
+          Admin PIN
+          <input
+            value={pin}
+            onChange={(event) => onPin(event.target.value)}
+            inputMode="numeric"
+            autoComplete="off"
+          />
+        </label>
+      ) : (
+        <label className="field">
+          Type RESET
+          <input
+            value={word}
+            onChange={(event) => onWord(event.target.value)}
+            autoCapitalize="characters"
+          />
+        </label>
+      )}
       <button
         type="button"
         className="wide"
@@ -118,14 +146,20 @@ export function ResetScreen({
             Erasing removes these times from the active station. The archive stays on this
             phone. Type ERASE to continue.
           </p>
-          <label className="field">
-            Type ERASE
-            <input
-              value={eraseWord}
-              onChange={(event) => onEraseWord(event.target.value)}
-              autoCapitalize="characters"
-            />
-          </label>
+          {eraseWordNeeded ? (
+            <label className="field">
+              Type ERASE
+              <input
+                value={eraseWord}
+                onChange={(event) => onEraseWord(event.target.value)}
+                autoCapitalize="characters"
+              />
+            </label>
+          ) : (
+            <p>
+              The admin PIN confirms this erase. Nothing is waiting to reach the laptop.
+            </p>
+          )}
           <button
             type="button"
             className="wide"

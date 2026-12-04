@@ -16,6 +16,7 @@ import {
   exportPunchQr,
   freshStation,
   fullResetStation,
+  setPracticeMode,
   goLive,
   importRosterQr,
   applyHelloAck,
@@ -443,6 +444,33 @@ describe("start and finish stations", () => {
     expect(locked.setup?.raceId).toBe("race-9");
     expect(locked.setup?.hubUrl).toBe("http://192.168.4.50:8788");
     expect(locked.punches).toEqual([]);
+  });
+
+  it("tracks sync per punch, and practice punches stay out of the export", () => {
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    const synced = applySyncResult(saved.state, {
+      schemaVersion: 1,
+      type: "sync_result",
+      hubVersion: "0.4.0",
+      laptopNow: LATER,
+      clockOffsetMs: 0,
+      clockOffsetWarnMs: 2000,
+      goLiveAllowed: true,
+      reason: null,
+      accepted: 1,
+      duplicates: 0,
+      voidsApplied: 0,
+      rosterDeltas: [],
+    });
+    expect(synced.syncedIds).toContain(saved.punch.uuid);
+    expect(unsyncedCount(synced)).toBe(0);
+    const practicing = decidePunch(setPracticeMode(synced, true), "8", LATER, false);
+    if (!practicing.ok) throw new Error("expected a practice punch");
+    expect(practicing.punch.practice).toBe(true);
+    expect(unsyncedCount(practicing.state)).toBe(1);
+    expect(exportPunchQr(practicing.state, LATER).join("")).not.toContain('"riderNumber":8');
+    expect(exportPunchQr(practicing.state, LATER).join("")).toContain('"riderNumber":7');
   });
 
   it("marks a phone revoked without deleting its punches", () => {

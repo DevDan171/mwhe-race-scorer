@@ -22,6 +22,12 @@ A phone still on the released 0.4.0 build has no reset. Until it is updated, the
 
 If the phone says the laptop forgot it, the punches are still on the phone. Reset it the same way, then scan a new code. A refused sync does not wipe the phone.
 
+## Phones cannot find the laptop
+
+On the phone, **Find laptops** listens for the laptop on the race Wi-Fi. **Enter code** uses the 6-digit code and the address shown in large type on Stations. The QR code still works. The laptop asks you to **Approve** or **Deny** a phone that did not use the code. A wrong code is refused. Requests expire.
+
+If nothing answers, Windows Firewall may be blocking the hub. Allow MWHE Race Scorer on private networks, inbound TCP port 8788 and UDP port 8789. The installer adds those rules when Windows lets it.
+
 ## The phone cannot reach the laptop
 
 Both have to be on the travel router's Wi-Fi. The phone's pairing code contains the laptop address, such as `http://192.168.4.20:8788`. If the laptop has more than one address, the code may have picked the wrong one. Show the code again and choose the router address first.

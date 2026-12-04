@@ -18,8 +18,11 @@ export function devSyncPlugin(): Plugin {
     configureServer(server) {
       const host = loadHost(server);
       let chain = Promise.resolve();
-      function lock<T>(work: () => T): Promise<T> {
-        const run = chain.then(work, work);
+      function lock<T>(work: () => Promise<T> | T): Promise<T> {
+        const run = chain.then(
+          () => work(),
+          () => work(),
+        );
         chain = run.then(
           () => undefined,
           () => undefined,
@@ -85,13 +88,13 @@ function loadHost(server: ViteDevServer): Promise<SyncHost> {
     );
 }
 
-function dispatch(
+async function dispatch(
   host: SyncHost,
   method: string,
   url: string,
   headers: Connect.IncomingMessage["headers"],
   body: unknown,
-): { status: number; body: unknown } {
+): Promise<{ status: number; body: unknown }> {
   const path = url.split("?")[0] ?? url;
   if (path.startsWith("/sync") || path === "/health") {
     const authorization = header(headers, "authorization");
@@ -174,6 +177,30 @@ function dispatch(
   }
   if (path === "/__mwhe/forget") {
     return { status: 200, body: host.forgetStation(String(body.pairingId ?? "")) };
+  }
+  if (path === "/__mwhe/discovery") {
+    return { status: 200, body: host.setDiscovery((body.races ?? []) as never) };
+  }
+  if (path === "/__mwhe/pairing-code") {
+    return {
+      status: 200,
+      body: host.setPairingCode(String(body.code ?? ""), String(body.expiresAt ?? "")),
+    };
+  }
+  if (path === "/__mwhe/admin-pin") {
+    return {
+      status: 200,
+      body: await host.setAdminPin(body.pin == null ? null : String(body.pin)),
+    };
+  }
+  if (path === "/__mwhe/pair-approve") {
+    return { status: 200, body: host.approvePair(String(body.requestId ?? "")) };
+  }
+  if (path === "/__mwhe/pair-deny") {
+    return { status: 200, body: host.denyPair(String(body.requestId ?? "")) };
+  }
+  if (path === "/__mwhe/clear-practice") {
+    return { status: 200, body: host.clearPractice() };
   }
   return { status: 404, body: { message: "Unknown station request." } };
 }

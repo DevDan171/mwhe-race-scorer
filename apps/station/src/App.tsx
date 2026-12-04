@@ -1,8 +1,10 @@
 import {
+  adminPinOk,
   clockOffsetWarning,
   formatClockOffset,
   readRosterFrames,
   stationPairingSchema,
+  type DiscoveryRace,
   type StationPairing,
   type StationUpdateManifest,
 } from "@mwhe/core";
@@ -11,6 +13,13 @@ import { useEffect, useRef, useState } from "react";
 import { setStationAwake } from "./keep-awake";
 import { QrCamera } from "./qr-camera";
 import { QrImage } from "./qr-image";
+import {
+  askToPair,
+  listenForHubs,
+  loadDiscovery,
+  pollPair,
+  stationDeviceName,
+} from "./discover";
 import { confirmSaved } from "./feedback";
 import { launchStationInstaller } from "./install-apk";
 import { Keypad } from "./screens/Keypad";
@@ -37,6 +46,8 @@ import {
   resetAllowed,
   resetStation,
   savedStationExists,
+  setPracticeMode,
+  clearPracticePunches,
   setBeepOnSave,
   riderLabel,
   setDoubleTapWindow,
@@ -79,8 +90,79 @@ export function App() {
   const [codesShown, setCodesShown] = useState(false);
   const [fullReady, setFullReady] = useState(false);
   const [leaveLiveOpen, setLeaveLiveOpen] = useState(false);
+  const [navAsk, setNavAsk] = useState(false);
+  const navAction = useRef<(() => void) | null>(null);
+  const [finder, setFinder] = useState<null | "list" | "code" | "pick" | "wait">(null);
+  const [foundHubs, setFoundHubs] = useState<
+    { address: string; name: string; port: number }[]
+  >([]);
+  const [hubAddress, setHubAddress] = useState("");
+  const [pairCode, setPairCode] = useState("");
+  const [races, setRaces] = useState<DiscoveryRace[]>([]);
+  const [adminPin, setAdminPin] = useState("");
+  const [pinOk, setPinOk] = useState(false);
   const digitsRef = useRef(digits);
   digitsRef.current = digits;
+
+  useEffect(() => {
+    const hash = state?.setup?.adminPinHash ?? null;
+    if (!hash) {
+      setPinOk(false);
+      return;
+    }
+    let cancelled = false;
+    void adminPinOk(adminPin, hash).then((ok) => {
+      if (!cancelled) setPinOk(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [adminPin, state?.setup?.adminPinHash]);
+
+  function askIfRecording(action: () => void) {
+    if (stateRef.current?.live) {
+      navAction.current = action;
+      setNavAsk(true);
+      return;
+    }
+    action();
+  }
+
+  function goBack() {
+    askIfRecording(() => {
+      if (resetOpen) {
+        closeReset();
+        return;
+      }
+      if (pendingPair) {
+        setPendingPair(null);
+        return;
+      }
+      if (finder === "wait" || finder === "pick") {
+        setFinder(pairCode ? "code" : "list");
+        return;
+      }
+      if (finder) {
+        setFinder(null);
+        return;
+      }
+      if (camera) {
+        setCamera(null);
+        return;
+      }
+      if (panel !== "punch") setPanel("punch");
+    });
+  }
+
+  function goHome() {
+    askIfRecording(() => {
+      closeReset();
+      setPendingPair(null);
+      setFinder(null);
+      setCamera(null);
+      setPanel("punch");
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -211,9 +293,14 @@ export function App() {
           : decision.unknown
             ? `${decision.punch.riderNumber} is not on the roster. Saved anyway.`
             : `${decision.punch.riderNumber} ${riderLabel(decision.state, decision.punch.riderNumber)}`;
-        savedFlash = decision.unknown
-          ? `${decision.punch.riderNumber}\nNot on roster\nSaved`
-          : `${decision.punch.riderNumber}\nSaved`;
+        const rider = decision.state.roster?.riders.find(
+          (entry) => entry.number === decision.punch.riderNumber,
+        );
+        savedFlash = rider
+          ? `${decision.punch.riderNumber}\n${rider.name}\n${rider.class}\nSaved`
+          : decision.unknown
+            ? `${decision.punch.riderNumber}\nNot on roster\nSaved`
+            : `${decision.punch.riderNumber}\nSaved`;
         beep = decision.state.settings.beepOnSave;
         return decision.state;
       });
@@ -329,6 +416,60 @@ export function App() {
     setPendingPair(parsed.data);
     setCamera(null);
     setPaste("");
+  }
+
+  async function chooseHub(address: string, port: number) {
+    const url = `http://${address}:${port}`;
+    setHubAddress(url);
+    setRaces(await loadDiscovery(url));
+    setFinder("pick");
+  }
+
+  async function submitPair(
+    race: DiscoveryRace,
+    station: DiscoveryRace["stations"][number],
+    code?: string,
+  ) {
+    const current = stateRef.current;
+    if (!current) return;
+    const result = await askToPair(hubAddress, {
+      schemaVersion: 1,
+      type: "pair_request",
+      deviceId: current.deviceId,
+      deviceName: await stationDeviceName(),
+      eventId: race.eventId,
+      eventName: race.eventName,
+      raceId: race.raceId,
+      raceName: race.raceName,
+      checkId: station.checkId,
+      checkName: station.checkName,
+      role: station.role,
+      hubUrl: hubAddress,
+      ...(code ? { code } : {}),
+    });
+    if (result.body.pairing) {
+      setPendingPair(result.body.pairing);
+      setFinder(null);
+      return;
+    }
+    if (result.status === 202 && result.body.requestId) {
+      setFinder("wait");
+      const requestId = result.body.requestId;
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        const polled = await pollPair(hubAddress, requestId);
+        if (polled.pairing) {
+          setPendingPair(polled.pairing);
+          setFinder(null);
+          return;
+        }
+        if (polled.status === 403 || polled.status === 410) {
+          throw new Error(polled.message ?? "The laptop did not approve this phone.");
+        }
+      }
+      throw new Error("The laptop did not answer. Ask again.");
+    }
+    throw new Error(result.body.message ?? "The laptop did not accept that request.");
   }
 
   async function confirmPair() {
@@ -478,7 +619,13 @@ export function App() {
   return (
     <main className="app">
       <header className="top">
+        <button type="button" className="text" onClick={goBack}>
+          Back
+        </button>
         <p className="eyebrow">{state.setup ? state.setup.checkName : "MWHE Station"}</p>
+        <button type="button" className="text" onClick={goHome}>
+          Home
+        </button>
         <p className="eyebrow">v{APP_VERSION}</p>
       </header>
       {error ? <p className="banner bad">{error}</p> : null}
@@ -563,6 +710,9 @@ export function App() {
             onPrepareFullReset={() => void prepareFullReset()}
             onFullReset={() => void erasePhone()}
             onClose={closeReset}
+            pin={adminPin}
+            pinOk={pinOk}
+            onPin={setAdminPin}
             onBeep={(value) => {
               void commit((current) => setBeepOnSave(current, value));
             }}
@@ -592,10 +742,129 @@ export function App() {
         />
       ) : null}
 
-      {!resetOpen && !pendingPair && !state.setup ? (
+      {!resetOpen && !pendingPair && !state.setup && finder === "list" ? (
+        <section className="stack">
+          <h1>Laptops nearby</h1>
+          {foundHubs.length === 0 ? (
+            <p>No laptop answered. Enter a code, or scan the QR.</p>
+          ) : (
+            foundHubs.map((hub) => (
+              <button
+                key={`${hub.address}:${hub.port}`}
+                type="button"
+                className="wide"
+                onClick={() =>
+                  void chooseHub(hub.address, hub.port).catch((caught) =>
+                    setError(
+                      caught instanceof Error
+                        ? caught.message
+                        : "That laptop did not answer.",
+                    ),
+                  )
+                }
+              >
+                {hub.name}
+              </button>
+            ))
+          )}
+        </section>
+      ) : null}
+
+      {!resetOpen && !pendingPair && !state.setup && finder === "code" ? (
+        <section className="stack">
+          <h1>Enter code</h1>
+          <label className="field">
+            Laptop address
+            <input
+              value={hubAddress}
+              onChange={(event) => setHubAddress(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            6-digit code
+            <input
+              value={pairCode}
+              onChange={(event) => setPairCode(event.target.value)}
+              inputMode="numeric"
+            />
+          </label>
+          <button
+            type="button"
+            className="wide"
+            onClick={() =>
+              void loadDiscovery(hubAddress)
+                .then((next) => {
+                  setRaces(next);
+                  setFinder("pick");
+                })
+                .catch((caught) =>
+                  setError(
+                    caught instanceof Error
+                      ? caught.message
+                      : "That laptop did not answer.",
+                  ),
+                )
+            }
+          >
+            Show stations
+          </button>
+        </section>
+      ) : null}
+
+      {!resetOpen && !pendingPair && !state.setup && finder === "pick" ? (
+        <section className="stack">
+          <h1>Pick a station</h1>
+          {races.flatMap((race) =>
+            race.stations.map((station) => (
+              <button
+                key={`${race.raceId}:${station.checkId}`}
+                type="button"
+                className="wide"
+                onClick={() =>
+                  void submitPair(race, station, pairCode || undefined).catch((caught) =>
+                    setError(
+                      caught instanceof Error
+                        ? caught.message
+                        : "That station did not pair.",
+                    ),
+                  )
+                }
+              >
+                {race.raceName} ·{" "}
+                {station.role === "check" ? station.checkName : station.role}
+              </button>
+            )),
+          )}
+        </section>
+      ) : null}
+
+      {!resetOpen && !pendingPair && !state.setup && finder === "wait" ? (
+        <section className="stack">
+          <h1>Waiting for the laptop</h1>
+          <p>Approve this phone on the laptop. Nothing is paired until then.</p>
+        </section>
+      ) : null}
+
+      {!resetOpen && !pendingPair && !state.setup && !finder ? (
         <section className="stack">
           <h1>Set up this check</h1>
-          <p>Scan the code on the laptop. This phone then stays on that check.</p>
+          <p>
+            Find the laptop, enter its code, or scan the QR. Nothing locks until you
+            confirm.
+          </p>
+          <button
+            type="button"
+            className="wide"
+            onClick={() => {
+              setFinder("list");
+              void listenForHubs().then(setFoundHubs);
+            }}
+          >
+            Find laptops
+          </button>
+          <button type="button" className="wide alt" onClick={() => setFinder("code")}>
+            Enter code
+          </button>
           {camera === "pair" ? (
             <QrCamera
               onCode={(text) => {
@@ -715,6 +984,24 @@ export function App() {
           <button type="button" className="wide alt" onClick={() => setResetOpen(true)}>
             Reset and pair again
           </button>
+          <button
+            type="button"
+            className="wide alt"
+            onClick={() =>
+              void commit((current) =>
+                setPracticeMode(current, !current.settings.practiceMode),
+              )
+            }
+          >
+            {state.settings.practiceMode ? "Leave practice" : "Practice"}
+          </button>
+          <button
+            type="button"
+            className="wide alt"
+            onClick={() => void commit((current) => clearPracticePunches(current))}
+          >
+            Clear practice punches
+          </button>
           {state.punches.length + state.rowStarts.length + state.riderStarts.length >
           0 ? (
             <p>
@@ -752,10 +1039,35 @@ export function App() {
             · roster v{state.roster?.version ?? 0}
             {" · "}
             {unsyncedCount(state) === 0
-              ? "all on the laptop"
-              : `${unsyncedCount(state)} not on the laptop`}
+              ? "All synced"
+              : `${unsyncedCount(state)} unsynced`}
             {offsetWarn ? " · clock needs review" : ""}
+            {state.settings.practiceMode ? " · PRACTICE" : ""}
           </p>
+          <button
+            type="button"
+            className="wide"
+            disabled={busy}
+            onClick={() => void syncNow()}
+          >
+            {busy ? "Syncing…" : "Sync now"}
+          </button>
+          <button
+            type="button"
+            className="wide alt"
+            onClick={() =>
+              void commit((current) =>
+                setPracticeMode(current, !current.settings.practiceMode),
+              )
+            }
+          >
+            {state.settings.practiceMode ? "Leave practice" : "Practice"}
+          </button>
+          {state.settings.practiceMode ? (
+            <p className="banner warn">
+              Practice. These punches are not scored or exported.
+            </p>
+          ) : null}
           {panel === "punch" && stationRole(state) === "start" ? (
             <StartBoard
               state={state}
@@ -966,6 +1278,29 @@ export function App() {
             </button>
             <button type="button" className="wide alt" onClick={() => setDoubleTap(null)}>
               Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {navAsk ? (
+        <div className="dialog">
+          <div className="card" role="alertdialog" aria-label="Recording stays on">
+            <h2>Recording stays on</h2>
+            <p>Back and Home do not stop recording.</p>
+            <button
+              type="button"
+              className="wide"
+              onClick={() => {
+                const action = navAction.current;
+                navAction.current = null;
+                setNavAsk(false);
+                action?.();
+              }}
+            >
+              Continue
+            </button>
+            <button type="button" className="wide alt" onClick={() => setNavAsk(false)}>
+              Stay here
             </button>
           </div>
         </div>

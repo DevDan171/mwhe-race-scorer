@@ -30,7 +30,9 @@ export interface CheckpointQrInput {
 /** JSON texts, one per QR code. `part` / `parts` line up across the set. */
 export function encodeCheckpointQr(input: CheckpointQrInput): string[] {
   const maxChars = input.maxChars ?? QR_CHUNK_MAX_CHARS;
-  const compact = input.punches.map((punch) => toCompact(punch));
+  const compact = input.punches
+    .filter((punch) => !punch.practice)
+    .map((punch) => toCompact(punch));
   const frames = pack(compact, maxChars, (slice, part, parts) =>
     qrCheckpointExportSchema.parse({
       schemaVersion: SCHEMA_VERSION,

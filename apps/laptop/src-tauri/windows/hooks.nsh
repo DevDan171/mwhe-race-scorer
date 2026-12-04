@@ -6,6 +6,13 @@
 ; `{account}.{service}`. SERVICE in credentials.rs is "MWHE Race Scorer".
 ; The packaged-shell test checks that these target strings stay in sync.
 
+; Allow the phones to reach this laptop. A current-user install may not be
+; allowed to change the firewall; the Stations screen explains the steps if so.
+!macro NSIS_HOOK_POSTINSTALL
+  ExecWait 'netsh advfirewall firewall add rule name="MWHE Race Scorer sync" dir=in action=allow protocol=TCP localport=8788 program="$INSTDIR\${MAINBINARYNAME}.exe" profile=private'
+  ExecWait 'netsh advfirewall firewall add rule name="MWHE Race Scorer discovery" dir=in action=allow protocol=UDP localport=8789 program="$INSTDIR\${MAINBINARYNAME}.exe" profile=private'
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1

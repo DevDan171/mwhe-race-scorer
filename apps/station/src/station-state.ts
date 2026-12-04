@@ -52,6 +52,11 @@ export const stationSetupSchema = z.strictObject({
   pairedAt: z.string().min(1),
   role: z.enum(["start", "check", "finish"]).default("check"),
   revoked: z.boolean().default(false),
+  adminPinHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable()
+    .default(null),
   startRows: z
     .array(
       z.strictObject({
@@ -77,8 +82,10 @@ export const stationStateSchema = z.strictObject({
     doubleTapWindowMs: z.number().int().nonnegative(),
     minPassGapMs: z.number().int().nonnegative().default(DEFAULT_MIN_PASS_GAP_MS),
     beepOnSave: z.boolean().default(false),
+    practiceMode: z.boolean().default(false),
   }),
   pendingVoidIds: z.array(z.string().min(1)).default([]),
+  syncedIds: z.array(z.string().min(1)).default([]),
   live: z.boolean(),
   lastSyncAt: z.string().nullable(),
 });
@@ -98,8 +105,10 @@ export function freshStation(deviceId: string): StationState {
       doubleTapWindowMs: DEFAULT_DOUBLE_TAP_WINDOW_MS,
       minPassGapMs: DEFAULT_MIN_PASS_GAP_MS,
       beepOnSave: false,
+      practiceMode: false,
     },
     pendingVoidIds: [],
+    syncedIds: [],
     live: false,
     lastSyncAt: null,
   });
@@ -170,6 +179,7 @@ export function lockSetup(
       role: pairing.role ?? "check",
       startRows: pairing.startRows ?? [],
       revoked: false,
+      adminPinHash: null,
     },
   });
 }
@@ -192,9 +202,7 @@ export function endLive(state: StationState): StationState {
 
 export function unsyncedCount(state: StationState): number {
   const items = [...state.punches, ...state.rowStarts, ...state.riderStarts];
-  if (!state.lastSyncAt) return items.length;
-  const since = state.lastSyncAt;
-  const fresh = items.filter((item) => item.createdAt > since).length;
+  const fresh = items.filter((item) => !state.syncedIds.includes(item.uuid)).length;
   return fresh + state.pendingVoidIds.length;
 }
 
@@ -234,6 +242,7 @@ function clearedStation(state: StationState): StationState {
     rowStarts: [],
     riderStarts: [],
     pendingVoidIds: [],
+    syncedIds: [],
     lastSyncAt: null,
   };
 }
@@ -265,8 +274,29 @@ export function setBeepOnSave(state: StationState, beepOnSave: boolean): Station
   return { ...state, settings: { ...state.settings, beepOnSave } };
 }
 
-function trackVoid(state: StationState, uuid: string, createdAt: string): StationState {
-  if (!state.lastSyncAt || createdAt > state.lastSyncAt) return state;
+export function setPracticeMode(
+  state: StationState,
+  practiceMode: boolean,
+): StationState {
+  return { ...state, settings: { ...state.settings, practiceMode } };
+}
+
+export function clearPracticePunches(state: StationState): StationState {
+  let next = state;
+  for (const punch of state.punches) {
+    if (!punch.practice || punch.voided) continue;
+    next = trackVoid(next, punch.uuid);
+  }
+  return {
+    ...next,
+    punches: next.punches.map((punch) =>
+      punch.practice ? { ...punch, voided: true } : punch,
+    ),
+  };
+}
+
+function trackVoid(state: StationState, uuid: string, _createdAt?: string): StationState {
+  if (!state.syncedIds.includes(uuid)) return state;
   if (state.pendingVoidIds.includes(uuid)) return state;
   return { ...state, pendingVoidIds: [...state.pendingVoidIds, uuid] };
 }
@@ -333,6 +363,7 @@ export function decidePunch(
     voided: false,
     clockOffsetMs: state.setup.clockOffsetMs,
     ...(unknown ? { unknownNumber: true } : {}),
+    ...(state.settings.practiceMode ? { practice: true } : {}),
   });
   return {
     ok: true,
@@ -517,6 +548,7 @@ export function applyHelloAck(state: StationState, ack: StationHelloAck): Statio
       offsetConfirmed: true,
       goLiveAllowed: allowed,
       hubVersion: ack.hubVersion,
+      adminPinHash: ack.adminPinHash ?? state.setup.adminPinHash,
     },
   });
 }
@@ -524,6 +556,11 @@ export function applyHelloAck(state: StationState, ack: StationHelloAck): Statio
 export function applySyncResult(state: StationState, result: SyncResult): StationState {
   if (!state.setup) throw new Error("Scan the laptop code before syncing.");
   const withRoster = acceptRosterDeltas(state, result.rosterDeltas);
+  const ids = [
+    ...withRoster.punches,
+    ...withRoster.rowStarts,
+    ...withRoster.riderStarts,
+  ].map((item) => item.uuid);
   // A phone clock ahead of the laptop would leave just-sent punches looking unsynced.
   const newest = [
     ...withRoster.punches,
@@ -538,6 +575,7 @@ export function applySyncResult(state: StationState, result: SyncResult): Statio
     live: result.goLiveAllowed ? withRoster.live : false,
     lastSyncAt: newest && newest > result.laptopNow ? newest : result.laptopNow,
     pendingVoidIds: [],
+    syncedIds: [...new Set([...withRoster.syncedIds, ...ids])],
     setup: {
       ...withRoster.setup,
       clockOffsetMs: result.clockOffsetMs,
@@ -545,6 +583,7 @@ export function applySyncResult(state: StationState, result: SyncResult): Statio
       offsetConfirmed: true,
       goLiveAllowed: result.goLiveAllowed,
       hubVersion: result.hubVersion,
+      adminPinHash: result.adminPinHash ?? withRoster.setup?.adminPinHash ?? null,
     },
   });
 }

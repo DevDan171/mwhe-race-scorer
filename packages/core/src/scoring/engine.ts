@@ -67,7 +67,10 @@ export function scoreRace(input: ScoreRaceInput): ScoreRaceResult {
   const timeLimitMinutes = course.length.mode === "time" ? course.length.minutes : null;
   const lapCount = multiLapCount(course.length);
   const disqualifications = resolveDisqualifications(parsed.disqualifications, warnings);
-  const punches = dedupePunches(parsed.punches, warnings);
+  const punches = dedupePunches(
+    parsed.punches.filter((punch) => !punch.practice),
+    warnings,
+  );
   const punchesByRider = groupBy(punches, (punch) => punch.riderNumber);
   const penaltiesByRider = groupBy(parsed.penalties, (penalty) => penalty.riderNumber);
   const registered = new Map(

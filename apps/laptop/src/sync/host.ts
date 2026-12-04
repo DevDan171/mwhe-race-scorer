@@ -1,8 +1,11 @@
 import {
   addPunches,
+  approvePairRequest,
   assembleCheckpointFrames,
   assembleStartFrames,
+  clearPracticePunches,
   createPairing,
+  denyPairRequest,
   dedupeRiderStarts,
   dedupeRowStarts,
   emptySyncHub,
@@ -16,7 +19,10 @@ import {
   punchSchema,
   readCheckpointFrames,
   readStartFrames,
+  setAdminPin,
+  setDiscoveryRaces,
   setManualStart,
+  setPairingCode,
   setRoster,
   setRowClock,
   storedFromHub,
@@ -24,6 +30,8 @@ import {
   voidPunch,
   voidRiderStart,
   voidRowStart,
+  type DiscoveryRace,
+  type PairRequest,
   type Punch,
   type RiderStart,
   type RosterDeltaMessage,
@@ -49,6 +57,10 @@ export interface SyncView {
   manualStarts: StartTime[];
   listeningUrls: string[];
   hubVersion: string;
+  pairRequests: PairRequest[];
+  pairingCode: string | null;
+  pairingCodeExpiresAt: string | null;
+  discoveryRaces: DiscoveryRace[];
 }
 
 export interface SeedInput {
@@ -76,6 +88,12 @@ export interface SyncHost {
   voidRowStart(uuid: string): SyncView;
   voidRiderStart(uuid: string): SyncView;
   forgetStation(pairingId: string): SyncView;
+  setDiscovery(races: readonly DiscoveryRace[]): SyncView;
+  setPairingCode(code: string, expiresAt: string): SyncView;
+  setAdminPin(pin: string | null): Promise<SyncView>;
+  approvePair(requestId: string): SyncView;
+  denyPair(requestId: string): SyncView;
+  clearPractice(): SyncView;
   setStationUpdate(manifest: StationUpdateManifest, apk: Uint8Array): void;
   addPaperPunch(punch: Punch): SyncView;
   voidPunch(uuid: string): SyncView;
@@ -107,6 +125,10 @@ export function createSyncHost(
       manualStarts: hub.manualStarts,
       listeningUrls: urls,
       hubVersion: hub.hubVersion,
+      pairRequests: hub.pairRequests,
+      pairingCode: hub.pairingCode,
+      pairingCodeExpiresAt: hub.pairingCodeExpiresAt,
+      discoveryRaces: hub.discoveryRaces,
     };
   }
 
@@ -216,6 +238,30 @@ export function createSyncHost(
       hub = forgetStation(hub, pairingId);
       return view();
     },
+    setDiscovery(races) {
+      hub = setDiscoveryRaces(hub, races);
+      return view();
+    },
+    setPairingCode(code, expiresAt) {
+      hub = setPairingCode(hub, code, expiresAt);
+      return view();
+    },
+    async setAdminPin(pin) {
+      hub = await setAdminPin(hub, pin);
+      return view();
+    },
+    approvePair(requestId) {
+      hub = approvePairRequest(hub, requestId, now());
+      return view();
+    },
+    denyPair(requestId) {
+      hub = denyPairRequest(hub, requestId, now());
+      return view();
+    },
+    clearPractice() {
+      hub = clearPracticePunches(hub);
+      return view();
+    },
     setStationUpdate(manifest, apk) {
       const parsed = parseStationUpdateManifest(manifest);
       if (parsed.debug)
@@ -275,5 +321,9 @@ export function storedOf(view: SyncView): StoredSyncState {
     manualStarts: view.manualStarts,
     rosterDeltas: [],
     hubVersion: view.hubVersion,
+    pairRequests: view.pairRequests,
+    pairingCode: view.pairingCode,
+    pairingCodeExpiresAt: view.pairingCodeExpiresAt,
+    discoveryRaces: view.discoveryRaces,
   });
 }

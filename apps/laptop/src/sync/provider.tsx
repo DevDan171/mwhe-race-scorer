@@ -1,4 +1,5 @@
 import type {
+  DiscoveryRace,
   Punch,
   RowStart,
   StartRowBrief,
@@ -49,6 +50,12 @@ interface SyncApi {
   addPaperPunch: (punch: Punch) => Promise<void>;
   voidPunch: (uuid: string) => Promise<void>;
   forgetStation: (pairingId: string) => Promise<void>;
+  setDiscovery: (races: readonly DiscoveryRace[]) => Promise<void>;
+  setPairingCode: (code: string, expiresAt: string) => Promise<void>;
+  setAdminPin: (pin: string | null) => Promise<void>;
+  approvePair: (requestId: string) => Promise<void>;
+  denyPair: (requestId: string) => Promise<void>;
+  clearPractice: () => Promise<void>;
 }
 
 const SyncContext = createContext<SyncApi | null>(null);
@@ -189,6 +196,24 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     },
     async forgetStation(pairingId) {
       await commit((client) => client.forgetStation(pairingId));
+    },
+    async setDiscovery(races) {
+      await commit((client) => client.setDiscovery(races));
+    },
+    async setPairingCode(code, expiresAt) {
+      await commit((client) => client.setPairingCode(code, expiresAt));
+    },
+    async setAdminPin(pin) {
+      await commit((client) => client.setAdminPin(pin));
+    },
+    async approvePair(requestId) {
+      await commit((client) => client.approvePair(requestId));
+    },
+    async denyPair(requestId) {
+      await commit((client) => client.denyPair(requestId));
+    },
+    async clearPractice() {
+      await commit((client) => client.clearPractice());
     },
   };
 
