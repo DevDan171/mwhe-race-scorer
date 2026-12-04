@@ -15,6 +15,7 @@ import {
   decidePunch,
   exportPunchQr,
   freshStation,
+  fullResetStation,
   goLive,
   importRosterQr,
   applyHelloAck,
@@ -359,6 +360,89 @@ describe("start and finish stations", () => {
     expect(locked.setup?.pairingSecret).toBe("99".repeat(32));
     expect(locked.punches).toEqual([]);
     expect(locked.setup?.revoked).toBe(false);
+  });
+
+  it("switches to a different race on a different laptop and keeps the archive", async () => {
+    const storage = memoryStorage();
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    const withRoster = saved.state;
+    expect(withRoster.roster?.riders.length).toBeGreaterThan(0);
+    await archiveStation(storage, withRoster);
+    const cleared = resetStation(withRoster, true);
+    const next = createPairing(emptySyncHub("0.4.0"), {
+      hubUrl: "http://10.0.0.8:8788",
+      eventId: "evt-2",
+      eventName: "Goblin",
+      raceId: "race-goblin",
+      raceName: "Goblin Sunday",
+      checkId: "cp-woods",
+      checkName: "Woods",
+      role: "check",
+      now: LATER,
+      secret: "11".repeat(32),
+      pairingId: "00000000-0000-4000-8000-0000000000c4",
+    }).payload;
+    const locked = lockSetup(cleared, next, LATER, "0.4.0");
+    expect(locked.deviceId).toBe(DEVICE);
+    expect(locked.setup?.hubUrl).toBe("http://10.0.0.8:8788");
+    expect(locked.setup?.eventId).toBe("evt-2");
+    expect(locked.setup?.raceId).toBe("race-goblin");
+    expect(locked.setup?.checkId).toBe("cp-woods");
+    expect(locked.setup?.pairingSecret).toBe("11".repeat(32));
+    expect(locked.setup?.startRows).toEqual([]);
+    expect(locked.roster).toBeNull();
+    expect(locked.punches).toEqual([]);
+    expect(locked.rowStarts).toEqual([]);
+    expect(locked.riderStarts).toEqual([]);
+    const archiveBody = Object.entries(storage.dump()).find(([key]) =>
+      key.startsWith("station-archive-"),
+    )?.[1];
+    expect(archiveBody).toContain('"raceId":"race-1"');
+    expect(archiveBody).toContain('"riderNumber":7');
+    expect(archiveBody).toContain('"hubUrl":"http://127.0.0.1:8788"');
+  });
+
+  it("full reset clears unsynced punches after the codes are prepared", async () => {
+    const storage = memoryStorage();
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    expect(unsyncedCount(saved.state)).toBe(1);
+    expect(() => resetStation(saved.state, false)).toThrow(/show punch codes/i);
+    expect(() => fullResetStation(saved.state, false)).toThrow(/punch codes/i);
+    await archiveStation(storage, saved.state);
+    const erased = fullResetStation(saved.state, true);
+    expect(erased.deviceId).toBe(DEVICE);
+    expect(erased.setup).toBeNull();
+    expect(erased.roster).toBeNull();
+    expect(erased.punches).toEqual([]);
+    expect(erased.rowStarts).toEqual([]);
+    expect(erased.riderStarts).toEqual([]);
+    expect(erased.live).toBe(false);
+    expect(erased.settings).toEqual(saved.state.settings);
+    const archiveBody = Object.entries(storage.dump()).find(([key]) =>
+      key.startsWith("station-archive-"),
+    )?.[1];
+    expect(archiveBody).toContain('"riderNumber":7');
+    expect(archiveBody).toContain('"checkId":"cp2"');
+    const next = createPairing(emptySyncHub("0.4.0"), {
+      hubUrl: "http://192.168.4.50:8788",
+      eventId: "evt-9",
+      eventName: "Other weekend",
+      raceId: "race-9",
+      raceName: "Other race",
+      checkId: "start",
+      checkName: "Start",
+      role: "start",
+      now: LATER,
+      secret: "22".repeat(32),
+      pairingId: "00000000-0000-4000-8000-0000000000c9",
+    }).payload;
+    const locked = lockSetup(erased, next, LATER, "0.4.0");
+    expect(locked.deviceId).toBe(DEVICE);
+    expect(locked.setup?.raceId).toBe("race-9");
+    expect(locked.setup?.hubUrl).toBe("http://192.168.4.50:8788");
+    expect(locked.punches).toEqual([]);
   });
 
   it("marks a phone revoked without deleting its punches", () => {

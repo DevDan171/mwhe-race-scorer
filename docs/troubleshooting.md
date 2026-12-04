@@ -12,7 +12,13 @@ Change the warning under **Stations**. It is labeled "Warn when a phone clock is
 
 ## The phone is on the wrong check
 
-Open **Reset and pair again**. If it says times are not on the laptop, sync or show the punch codes first, then type RESET. On the laptop, **Forget phone** and type FORGET. The old code stops working. Punches the laptop already has stay. Scan the new code and confirm the role before it locks.
+Open **Reset and pair again**. It is on the station screen when recording is paused, on the revoked message, and on the role screen before you confirm a code. While the station is recording, **Change station** asks first, then pauses and opens reset. If times are not on the laptop, sync or show the punch codes, then type RESET.
+
+If that laptop is gone, use **Full reset**. The phone saves an archive and shows the punch codes, then you type ERASE. The archive and the phone id stay. Scan a code for a different station, race, or laptop.
+
+On the laptop, **Forget phone** and type FORGET. The old code stops working. Punches the laptop already has stay.
+
+A phone still on the released 0.4.0 build has no reset. Until it is updated, the stopgap is Android Settings, Apps, MWHE Station, Storage, Clear data. That deletes the punches on the phone, so copy them off first if you still need them. Clearing data is not needed after this update.
 
 If the phone says the laptop forgot it, the punches are still on the phone. Reset it the same way, then scan a new code. A refused sync does not wipe the phone.
 

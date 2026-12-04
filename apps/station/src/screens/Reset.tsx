@@ -4,29 +4,40 @@ import { resetAllowed, unsyncedCount } from "../station-state";
 export function ResetScreen({
   state,
   word,
+  eraseWord,
   codesShown,
+  fullReady,
   busy,
   onWord,
+  onEraseWord,
   onSync,
   onShowCodes,
   onReset,
+  onPrepareFullReset,
+  onFullReset,
   onClose,
   onBeep,
 }: {
   state: StationState;
   word: string;
+  eraseWord: string;
   codesShown: boolean;
+  fullReady: boolean;
   busy: boolean;
   onWord: (value: string) => void;
+  onEraseWord: (value: string) => void;
   onSync: () => void;
   onShowCodes: () => void;
   onReset: () => void;
+  onPrepareFullReset: () => void;
+  onFullReset: () => void;
   onClose: () => void;
   onBeep: (value: boolean) => void;
 }) {
   const waiting = unsyncedCount(state);
   const allowed =
     resetAllowed(state, codesShown) && word.trim().toUpperCase() === "RESET";
+  const eraseAllowed = fullReady && eraseWord.trim().toUpperCase() === "ERASE";
   const role = state.setup?.role ?? "check";
   return (
     <section className="stack">
@@ -85,6 +96,46 @@ export function ResetScreen({
       >
         {waiting > 0 && !codesShown ? "Reset stays locked" : "Reset this phone"}
       </button>
+      <h2>Full reset</h2>
+      <p>
+        Use this when the laptop is gone or this phone has to move to another race. It
+        saves an archive on this phone and shows the punch codes first.
+        {waiting > 0
+          ? ` ${waiting === 1 ? "1 time is" : `${waiting} times are`} not on the laptop.`
+          : " Everything saved here is already on the laptop."}
+      </p>
+      <button
+        type="button"
+        className="wide alt"
+        disabled={busy || fullReady}
+        onClick={onPrepareFullReset}
+      >
+        {fullReady ? "Archive saved" : "Save archive and show punch codes"}
+      </button>
+      {fullReady ? (
+        <>
+          <p className="banner bad">
+            Erasing removes these times from the active station. The archive stays on this
+            phone. Type ERASE to continue.
+          </p>
+          <label className="field">
+            Type ERASE
+            <input
+              value={eraseWord}
+              onChange={(event) => onEraseWord(event.target.value)}
+              autoCapitalize="characters"
+            />
+          </label>
+          <button
+            type="button"
+            className="wide"
+            disabled={!eraseAllowed || busy}
+            onClick={onFullReset}
+          >
+            Erase and pair again
+          </button>
+        </>
+      ) : null}
       <button type="button" className="wide alt" onClick={onClose}>
         Back
       </button>
@@ -112,14 +163,14 @@ export function ConfirmRole({
     <section className="stack">
       <h1>New code is {role === "check" ? checkName : `the ${title}`}</h1>
       <p>
-        {eventName} · {raceName}. The laptop chose this role. It is not locked in until
-        you confirm.
+        {eventName} · {raceName}. The laptop chose this role. Nothing is locked until you
+        confirm. Back out to scan a different station, race, or laptop.
       </p>
       <button type="button" className="wide" onClick={onConfirm}>
         Pair as {title}
       </button>
       <button type="button" className="wide alt" onClick={onCancel}>
-        Scan a different code
+        Back out without pairing
       </button>
     </section>
   );
