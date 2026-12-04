@@ -24,6 +24,7 @@ import {
   endLive,
   exportPunchQr,
   exportStartQr,
+  fullResetStation,
   goLive,
   goLiveBlock,
   importRosterQr,
@@ -74,7 +75,10 @@ export function App() {
   const [pendingPair, setPendingPair] = useState<StationPairing | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetWord, setResetWord] = useState("");
+  const [eraseWord, setEraseWord] = useState("");
   const [codesShown, setCodesShown] = useState(false);
+  const [fullReady, setFullReady] = useState(false);
+  const [leaveLiveOpen, setLeaveLiveOpen] = useState(false);
   const digitsRef = useRef(digits);
   digitsRef.current = digits;
 
@@ -355,10 +359,54 @@ export function App() {
     await commit((latest) => resetStation(latest, codesShown));
     setResetOpen(false);
     setResetWord("");
+    setEraseWord("");
     setCodesShown(false);
+    setFullReady(false);
     setNotice(
       "This phone can pair again. The old times stay in an archive on this phone.",
     );
+  }
+
+  async function prepareFullReset() {
+    const current = stateRef.current;
+    const storage = storageRef.current;
+    if (!current || !storage) return;
+    await archiveStation(storage, current);
+    setCodesShown(true);
+    setFullReady(true);
+    setNotice("Archive saved on this phone. The punch codes are below.");
+  }
+
+  async function erasePhone() {
+    const current = stateRef.current;
+    const storage = storageRef.current;
+    if (!current || !storage || !fullReady) return;
+    if (eraseWord.trim().toUpperCase() !== "ERASE") return;
+    await archiveStation(storage, current);
+    await commit((latest) => fullResetStation(latest, true));
+    setResetOpen(false);
+    setResetWord("");
+    setEraseWord("");
+    setCodesShown(false);
+    setFullReady(false);
+    setLeaveLiveOpen(false);
+    setNotice(
+      "This phone is clear. Scan a code for any station, race, or laptop. The archive stays on this phone.",
+    );
+  }
+
+  function closeReset() {
+    setResetOpen(false);
+    setResetWord("");
+    setEraseWord("");
+    setFullReady(false);
+  }
+
+  async function leaveRecording() {
+    await commit((current) => endLive(current));
+    setLeaveLiveOpen(false);
+    setResetOpen(true);
+    setNotice("Recording is paused. Reset this phone, then scan a new code.");
   }
 
   async function applyRoster(text: string) {
@@ -436,10 +484,15 @@ export function App() {
       {error ? <p className="banner bad">{error}</p> : null}
       {offsetWarn ? <p className="banner warn">{offsetWarn}</p> : null}
       {state.setup?.revoked && !resetOpen ? (
-        <p className="banner bad">
-          The laptop forgot this phone. Punches on this phone were not deleted. Reset it,
-          then scan a new code.
-        </p>
+        <section className="stack">
+          <p className="banner bad">
+            The laptop forgot this phone. Punches on this phone were not deleted. Reset
+            it, then scan a new code.
+          </p>
+          <button type="button" className="wide" onClick={() => setResetOpen(true)}>
+            Reset and pair again
+          </button>
+        </section>
       ) : null}
       {notice ? <p className="banner ok">{notice}</p> : null}
       {debugBuild && !state.live ? (
@@ -498,29 +551,31 @@ export function App() {
           <ResetScreen
             state={state}
             word={resetWord}
+            eraseWord={eraseWord}
             codesShown={codesShown}
+            fullReady={fullReady}
             busy={busy}
             onWord={setResetWord}
+            onEraseWord={setEraseWord}
             onSync={() => void syncNow()}
             onShowCodes={() => setCodesShown(true)}
             onReset={() => void resetPhone()}
-            onClose={() => setResetOpen(false)}
+            onPrepareFullReset={() => void prepareFullReset()}
+            onFullReset={() => void erasePhone()}
+            onClose={closeReset}
             onBeep={(value) => {
               void commit((current) => setBeepOnSave(current, value));
             }}
           />
-          {codesShown ? (
+          {codesShown && state.setup ? (
             <section className="stack">
               <h2>Punch codes for the laptop</h2>
-              <QrImage
-                text={
-                  state.setup
-                    ? ((state.setup.role === "start"
-                        ? exportStartQr(state, new Date().toISOString())
-                        : exportPunchQr(state, new Date().toISOString()))[0] ?? "")
-                    : ""
-                }
-              />
+              {(state.setup.role === "start"
+                ? exportStartQr(state, new Date().toISOString())
+                : exportPunchQr(state, new Date().toISOString())
+              ).map((text) => (
+                <QrImage key={text} text={text} />
+              ))}
             </section>
           ) : null}
         </>
@@ -731,6 +786,13 @@ export function App() {
               </button>
             </section>
           ) : null}
+          <button
+            type="button"
+            className="wide alt"
+            onClick={() => setLeaveLiveOpen(true)}
+          >
+            Change station
+          </button>
           {panel === "roster" ? <Roster state={state} /> : null}
           {panel === "sync" ? (
             <section className="stack">
@@ -846,7 +908,7 @@ export function App() {
               <button
                 type="button"
                 className="wide alt"
-                onClick={() => setResetOpen(true)}
+                onClick={() => setLeaveLiveOpen(true)}
               >
                 Reset and pair again
               </button>
@@ -904,6 +966,27 @@ export function App() {
             </button>
             <button type="button" className="wide alt" onClick={() => setDoubleTap(null)}>
               Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {leaveLiveOpen ? (
+        <div className="dialog">
+          <div className="card" role="alertdialog" aria-label="Leave this station">
+            <h2>This station is recording</h2>
+            <p>
+              Open reset? Recording pauses. Punches stay on this phone until you sync,
+              show the codes, or erase after the archive is saved.
+            </p>
+            <button type="button" className="wide" onClick={() => void leaveRecording()}>
+              Pause and reset
+            </button>
+            <button
+              type="button"
+              className="wide alt"
+              onClick={() => setLeaveLiveOpen(false)}
+            >
+              Stay here
             </button>
           </div>
         </div>

@@ -207,6 +207,24 @@ export function resetStation(state: StationState, codesShown: boolean): StationS
   if (!resetAllowed(state, codesShown)) {
     throw new Error("Sync or show punch codes before resetting this phone.");
   }
+  return clearedStation(state);
+}
+
+/**
+ * Clears the station even when punches have not reached a laptop.
+ * The caller archives first and shows the punch codes. Device id and settings stay.
+ */
+export function fullResetStation(
+  state: StationState,
+  codesPrepared: boolean,
+): StationState {
+  if (!codesPrepared) {
+    throw new Error("Show the punch codes before erasing this phone.");
+  }
+  return clearedStation(state);
+}
+
+function clearedStation(state: StationState): StationState {
   return {
     ...state,
     setup: null,
