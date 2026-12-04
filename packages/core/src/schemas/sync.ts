@@ -194,7 +194,7 @@ export const rosterSyncSchema = z.strictObject({
 export const syncErrorSchema = z.strictObject({
   schemaVersion: schemaVersionSchema,
   type: z.literal("sync_error"),
-  error: z.enum(["unauthorized", "bad_request", "conflict"]),
+  error: z.enum(["unauthorized", "bad_request", "conflict", "station_revoked"]),
   message: z.string().min(1),
 });
 

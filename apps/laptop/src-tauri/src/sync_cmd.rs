@@ -203,6 +203,17 @@ pub async fn sync_set_station_apk(
 }
 
 #[tauri::command]
+pub async fn sync_forget_station(
+    state: State<'_, SyncApp>,
+    pairingId: String,
+) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    hub.forget_station(&pairingId)?;
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
 pub async fn sync_void_punch(state: State<'_, SyncApp>, uuid: String) -> Result<Snapshot, String> {
     let running = running(&state)?;
     let mut hub = running.hub.write().await;

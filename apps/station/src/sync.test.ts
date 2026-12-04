@@ -8,13 +8,20 @@ import {
 } from "@mwhe/core";
 import { describe, expect, it } from "vitest";
 
-import { decidePunch, freshStation, goLive, lockSetup } from "./station-state";
+import {
+  decidePunch,
+  freshStation,
+  goLive,
+  lockSetup,
+  unsyncedCount,
+} from "./station-state";
 import { syncWithHub } from "./sync";
+import { APP_VERSION } from "./version";
 
 const DEVICE = "00000000-0000-4000-8000-0000000000d1";
 const NOW = "2026-06-14T15:00:02.000Z";
 
-function harness(version = "0.3.0") {
+function harness(version = "0.3.0", stationVersion = version) {
   const delta = rosterDeltaMessageSchema.parse({
     schemaVersion: 1,
     type: "roster_delta",
@@ -53,7 +60,7 @@ function harness(version = "0.3.0") {
       headers: { "content-type": "application/json" },
     });
   };
-  const locked = lockSetup(freshStation(DEVICE), created.payload, NOW, "0.3.0");
+  const locked = lockSetup(freshStation(DEVICE), created.payload, NOW, stationVersion);
   return { fetchImpl, locked, box };
 }
 
@@ -83,7 +90,7 @@ describe("station sync client", () => {
   });
 
   it("does not go live when the hub is a different version, and still uploads", async () => {
-    const { fetchImpl, locked } = harness("0.2.1");
+    const { fetchImpl, locked } = harness("0.2.1", "0.3.0");
     expect(locked.setup?.goLiveAllowed).toBe(false);
     const forced = { ...locked, live: true };
     const punched = decidePunch(forced, "1", NOW, false);
@@ -98,5 +105,36 @@ describe("station sync client", () => {
     expect(outcome.state.setup?.goLiveAllowed).toBe(false);
     expect(outcome.state.punches).toHaveLength(1);
     expect(outcome.message).toMatch(/cannot go live/i);
+  });
+
+  it("keeps punches and offers a reset when the laptop forgot the phone", async () => {
+    const { fetchImpl, locked, box } = harness(APP_VERSION);
+    const live = goLive(locked, APP_VERSION);
+    const punched = decidePunch(live, "7", NOW, false);
+    if (!punched.ok) throw new Error("expected a punch");
+    const first = await syncWithHub(punched.state, {
+      deviceNow: NOW,
+      batteryPercent: 80,
+      fetchImpl,
+    });
+    expect(first.ok).toBe(true);
+    expect(unsyncedCount(first.state)).toBe(0);
+    const later = decidePunch(first.state, "8", "2026-06-14T15:04:00.000Z", false);
+    if (!later.ok) throw new Error("expected a later punch");
+    expect(unsyncedCount(later.state)).toBe(1);
+    box.hub = {
+      ...box.hub,
+      stations: box.hub.stations.map((station) => ({ ...station, revoked: true })),
+    };
+    const refused = await syncWithHub(later.state, {
+      deviceNow: "2026-06-14T15:05:00.000Z",
+      batteryPercent: 80,
+      fetchImpl,
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toMatch(/not deleted/i);
+    expect(refused.state.setup?.revoked).toBe(true);
+    expect(refused.state.punches).toHaveLength(2);
+    expect(unsyncedCount(refused.state)).toBe(1);
   });
 });

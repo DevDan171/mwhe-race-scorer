@@ -10,6 +10,12 @@ The default warning is 2 seconds. The phone clock minus the laptop clock is stor
 
 Change the warning under **Stations**. It is labeled "Warn when a phone clock is off by at least (seconds)."
 
+## The phone is on the wrong check
+
+Open **Reset and pair again**. If it says times are not on the laptop, sync or show the punch codes first, then type RESET. On the laptop, **Forget phone** and type FORGET. The old code stops working. Punches the laptop already has stay. Scan the new code and confirm the role before it locks.
+
+If the phone says the laptop forgot it, the punches are still on the phone. Reset it the same way, then scan a new code. A refused sync does not wipe the phone.
+
 ## The phone cannot reach the laptop
 
 Both have to be on the travel router's Wi-Fi. The phone's pairing code contains the laptop address, such as `http://192.168.4.20:8788`. If the laptop has more than one address, the code may have picked the wrong one. Show the code again and choose the router address first.

@@ -31,6 +31,8 @@ export function Stations() {
   const [rosterCodes, setRosterCodes] = useState<string[]>([]);
   const [rosterIndex, setRosterIndex] = useState(0);
   const [warnSeconds, setWarnSeconds] = useState("2");
+  const [forgetFor, setForgetFor] = useState<string | null>(null);
+  const [forgetWord, setForgetWord] = useState("");
 
   const state = hub.state;
   const view = sync.view;
@@ -305,6 +307,7 @@ export function Stations() {
                         : `${station.batteryPercent}%`}
                     </td>
                     <td>
+                      {station.revoked ? <div className="tag bad">Forgotten</div> : null}
                       <button
                         type="button"
                         className="btn small"
@@ -316,6 +319,56 @@ export function Stations() {
                       >
                         Roster code
                       </button>
+                      {station.revoked ? null : forgetFor === station.pairingId ? (
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            if (forgetWord.trim() !== "FORGET") return;
+                            void run(async () => {
+                              await sync.forgetStation(station.pairingId);
+                              const payload = await sync.createPairing({
+                                hubUrl: station.hubUrl,
+                                eventId: station.eventId,
+                                eventName: station.eventName,
+                                raceId: station.raceId,
+                                raceName: station.raceName,
+                                checkId: station.checkId,
+                                checkName: station.checkName,
+                                role: station.role,
+                                startRows: station.startRows,
+                              });
+                              setPairing(payload);
+                              setForgetFor(null);
+                              setForgetWord("");
+                            });
+                          }}
+                        >
+                          <input
+                            value={forgetWord}
+                            onChange={(event) => setForgetWord(event.target.value)}
+                            placeholder="Type FORGET"
+                            aria-label="Type FORGET"
+                          />
+                          <button
+                            type="submit"
+                            className="btn small"
+                            disabled={forgetWord.trim() !== "FORGET"}
+                          >
+                            Forget this phone
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => {
+                            setForgetFor(station.pairingId);
+                            setForgetWord("");
+                          }}
+                        >
+                          Forget phone
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );

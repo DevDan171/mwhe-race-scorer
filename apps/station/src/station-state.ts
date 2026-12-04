@@ -51,6 +51,7 @@ export const stationSetupSchema = z.strictObject({
   goLiveAllowed: z.boolean(),
   pairedAt: z.string().min(1),
   role: z.enum(["start", "check", "finish"]).default("check"),
+  revoked: z.boolean().default(false),
   startRows: z
     .array(
       z.strictObject({
@@ -75,7 +76,9 @@ export const stationStateSchema = z.strictObject({
   settings: z.strictObject({
     doubleTapWindowMs: z.number().int().nonnegative(),
     minPassGapMs: z.number().int().nonnegative().default(DEFAULT_MIN_PASS_GAP_MS),
+    beepOnSave: z.boolean().default(false),
   }),
+  pendingVoidIds: z.array(z.string().min(1)).default([]),
   live: z.boolean(),
   lastSyncAt: z.string().nullable(),
 });
@@ -94,7 +97,9 @@ export function freshStation(deviceId: string): StationState {
     settings: {
       doubleTapWindowMs: DEFAULT_DOUBLE_TAP_WINDOW_MS,
       minPassGapMs: DEFAULT_MIN_PASS_GAP_MS,
+      beepOnSave: false,
     },
+    pendingVoidIds: [],
     live: false,
     lastSyncAt: null,
   });
@@ -164,6 +169,7 @@ export function lockSetup(
       pairedAt: deviceNow,
       role: pairing.role ?? "check",
       startRows: pairing.startRows ?? [],
+      revoked: false,
     },
   });
 }
@@ -182,6 +188,69 @@ export function goLiveBlock(state: StationState, stationVersion: string): string
 
 export function endLive(state: StationState): StationState {
   return { ...state, live: false };
+}
+
+export function unsyncedCount(state: StationState): number {
+  const items = [...state.punches, ...state.rowStarts, ...state.riderStarts];
+  if (!state.lastSyncAt) return items.length;
+  const since = state.lastSyncAt;
+  const fresh = items.filter((item) => item.createdAt > since).length;
+  return fresh + state.pendingVoidIds.length;
+}
+
+export function resetAllowed(state: StationState, codesShown: boolean): boolean {
+  return unsyncedCount(state) === 0 || codesShown;
+}
+
+/** Clears the pairing. Keeps deviceId. Caller archives the previous state first. */
+export function resetStation(state: StationState, codesShown: boolean): StationState {
+  if (!resetAllowed(state, codesShown)) {
+    throw new Error("Sync or show punch codes before resetting this phone.");
+  }
+  return {
+    ...state,
+    setup: null,
+    roster: null,
+    live: false,
+    punches: [],
+    rowStarts: [],
+    riderStarts: [],
+    pendingVoidIds: [],
+    lastSyncAt: null,
+  };
+}
+
+export function markRevoked(state: StationState): StationState {
+  if (!state.setup) return state;
+  return {
+    ...state,
+    live: false,
+    setup: { ...state.setup, revoked: true },
+  };
+}
+
+export async function savedStationExists(storage: KvStorage): Promise<boolean> {
+  const primary = await storage.get(PRIMARY);
+  const backup = await storage.get(BACKUP);
+  return Boolean(primary || backup);
+}
+
+export async function archiveStation(
+  storage: KvStorage,
+  state: StationState,
+): Promise<void> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await storage.set(`station-archive-${stamp}`, JSON.stringify(state));
+}
+
+export function setBeepOnSave(state: StationState, beepOnSave: boolean): StationState {
+  return { ...state, settings: { ...state.settings, beepOnSave } };
+}
+
+function trackVoid(state: StationState, uuid: string, createdAt: string): StationState {
+  if (!state.lastSyncAt || createdAt > state.lastSyncAt) return state;
+  if (state.pendingVoidIds.includes(uuid)) return state;
+  return { ...state, pendingVoidIds: [...state.pendingVoidIds, uuid] };
 }
 
 export function clearSetup(state: StationState): StationState {
@@ -364,13 +433,19 @@ export function voidLatestStart(
     const rowStarts = state.rowStarts.map((entry) =>
       entry.uuid === row.uuid ? { ...entry, voided: true } : entry,
     );
-    return { state: { ...state, rowStarts }, label: `Row ${row.row}` };
+    return {
+      state: trackVoid({ ...state, rowStarts }, row.uuid, row.createdAt),
+      label: `Row ${row.row}`,
+    };
   }
   if (rider) {
     const riderStarts = state.riderStarts.map((entry) =>
       entry.uuid === rider.uuid ? { ...entry, voided: true } : entry,
     );
-    return { state: { ...state, riderStarts }, label: `#${rider.riderNumber}` };
+    return {
+      state: trackVoid({ ...state, riderStarts }, rider.uuid, rider.createdAt),
+      label: `#${rider.riderNumber}`,
+    };
   }
   return null;
 }
@@ -385,7 +460,10 @@ export function voidLatestPunch(
     const next = { ...punch, voided: true };
     const punches = state.punches.slice();
     punches[index] = next;
-    return { state: { ...state, punches }, punch: next };
+    return {
+      state: trackVoid({ ...state, punches }, next.uuid, next.createdAt),
+      punch: next,
+    };
   }
   return null;
 }
@@ -414,7 +492,6 @@ export function applyHelloAck(state: StationState, ack: StationHelloAck): Statio
   return stationStateSchema.parse({
     ...withRoster,
     live: allowed ? withRoster.live : false,
-    lastSyncAt: ack.laptopNow,
     setup: {
       ...state.setup,
       clockOffsetMs: ack.clockOffsetMs,
@@ -429,10 +506,20 @@ export function applyHelloAck(state: StationState, ack: StationHelloAck): Statio
 export function applySyncResult(state: StationState, result: SyncResult): StationState {
   if (!state.setup) throw new Error("Scan the laptop code before syncing.");
   const withRoster = acceptRosterDeltas(state, result.rosterDeltas);
+  // A phone clock ahead of the laptop would leave just-sent punches looking unsynced.
+  const newest = [
+    ...withRoster.punches,
+    ...withRoster.rowStarts,
+    ...withRoster.riderStarts,
+  ]
+    .map((item) => item.createdAt)
+    .sort()
+    .at(-1);
   return stationStateSchema.parse({
     ...withRoster,
     live: result.goLiveAllowed ? withRoster.live : false,
-    lastSyncAt: result.laptopNow,
+    lastSyncAt: newest && newest > result.laptopNow ? newest : result.laptopNow,
+    pendingVoidIds: [],
     setup: {
       ...withRoster.setup,
       clockOffsetMs: result.clockOffsetMs,

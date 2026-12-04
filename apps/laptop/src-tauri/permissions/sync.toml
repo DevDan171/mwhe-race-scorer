@@ -15,4 +15,5 @@ commands.allow = [
   "sync_set_manual_start",
   "sync_set_row_clock",
   "sync_set_station_apk",
+  "sync_forget_station",
 ]

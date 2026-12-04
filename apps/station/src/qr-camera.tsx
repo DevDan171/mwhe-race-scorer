@@ -14,6 +14,7 @@ export function QrCamera({
   const onCodeRef = useRef(onCode);
   onCodeRef.current = onCode;
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let stop = false;
@@ -22,6 +23,7 @@ export function QrCamera({
     const context = canvas.getContext("2d", { willReadFrequently: true });
     let last = "";
 
+    setError(null);
     void (async () => {
       try {
         await ensureCamera();
@@ -66,7 +68,7 @@ export function QrCamera({
       stop = true;
       stream?.getTracks().forEach((track) => track.stop());
     };
-  }, []);
+  }, [attempt]);
 
   return (
     <section className="sheet">
@@ -76,7 +78,18 @@ export function QrCamera({
           Close
         </button>
       </header>
-      {error ? <p className="banner warn">{error}</p> : null}
+      {error ? (
+        <div className="stack">
+          <p className="banner warn">{error}</p>
+          <button
+            type="button"
+            className="wide"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Try the camera again
+          </button>
+        </div>
+      ) : null}
       <video ref={videoRef} className="camera" muted playsInline />
     </section>
   );

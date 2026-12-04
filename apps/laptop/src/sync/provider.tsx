@@ -48,6 +48,7 @@ interface SyncApi {
   setStationUpdate: (manifest: StationUpdateManifest, apkBase64: string) => Promise<void>;
   addPaperPunch: (punch: Punch) => Promise<void>;
   voidPunch: (uuid: string) => Promise<void>;
+  forgetStation: (pairingId: string) => Promise<void>;
 }
 
 const SyncContext = createContext<SyncApi | null>(null);
@@ -185,6 +186,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     },
     async voidPunch(uuid) {
       await commit((client) => client.voidPunch(uuid));
+    },
+    async forgetStation(pairingId) {
+      await commit((client) => client.forgetStation(pairingId));
     },
   };
 

@@ -34,6 +34,9 @@ import { DEFAULT_CLOCK_OFFSET_WARN_MS, DEFAULT_MIN_PASS_GAP_MS } from "./default
 import { dedupeRiderStarts, dedupeRowStarts } from "../scoring/start-capture.js";
 import { clockOffsetMs, mergePunches, versionsMatch } from "./punches.js";
 
+export const STATION_REVOKED_MESSAGE =
+  "This phone was forgotten on the laptop. Scan a new code. Punches on this phone were not deleted.";
+
 export const stationRecordSchema = z.strictObject({
   pairingId: z.uuid(),
   pairingSecret: z.string().regex(/^[0-9a-f]{64}$/),
@@ -54,6 +57,8 @@ export const stationRecordSchema = z.strictObject({
   rosterVersion: z.number().int().nonnegative(),
   role: stationRoleSchema.default("check"),
   startRows: z.array(startRowBriefSchema).default([]),
+  /** The pairing secret no longer syncs. Punches already stored stay. */
+  revoked: z.boolean().default(false),
 });
 
 export type StationRecord = z.infer<typeof stationRecordSchema>;
@@ -311,6 +316,12 @@ export function voidRiderStart(hub: SyncHub, uuid: string): SyncHub {
   };
 }
 
+export function forgetStation(hub: SyncHub, pairingId: string): SyncHub {
+  const station = hub.stations.find((entry) => entry.pairingId === pairingId);
+  if (!station) throw new Error("That phone is not paired.");
+  return replaceStation(hub, { ...station, revoked: true });
+}
+
 export function voidPunch(hub: SyncHub, uuid: string): SyncHub {
   let found = false;
   const punches = hub.punches.map((punch) => {
@@ -364,6 +375,7 @@ export function applyHello(
 ): HubAnswer {
   const station = stationForSecret(hub, secret);
   if (!station) return unauthorized(hub);
+  if (station.revoked) return revokedAnswer(hub);
   const parsed = stationHelloSchema.safeParse(body);
   if (!parsed.success) return badRequest(hub, "The phone's check-in was not understood.");
   const hello = parsed.data;
@@ -411,6 +423,7 @@ export function applyPunchPush(
 ): HubAnswer {
   const station = stationForSecret(hub, secret);
   if (!station) return unauthorized(hub);
+  if (station.revoked) return revokedAnswer(hub);
   const parsed = pushPunchesMessageSchema.safeParse(body);
   if (!parsed.success) return badRequest(hub, "The punch upload was not understood.");
   const message = parsed.data;
@@ -588,6 +601,14 @@ function unauthorized(hub: SyncHub): HubAnswer {
 
 function badRequest(hub: SyncHub, message: string): HubAnswer {
   return { hub, status: 400, body: errorBody("bad_request", message) };
+}
+
+function revokedAnswer(hub: SyncHub): HubAnswer {
+  return {
+    hub,
+    status: 409,
+    body: errorBody("station_revoked", STATION_REVOKED_MESSAGE),
+  };
 }
 
 function conflict(hub: SyncHub, message: string): HubAnswer {
