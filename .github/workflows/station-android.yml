@@ -106,8 +106,22 @@ jobs:
         run: |
           chmod +x ./gradlew
           mkdir -p "$GITHUB_WORKSPACE/release-apk"
+          # Maven Central sometimes answers 429 while Gradle resolves plugins.
+          gradlew_retry() {
+            local attempt
+            for attempt in 1 2 3 4; do
+              if ./gradlew "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -eq 4 ]; then
+                return 1
+              fi
+              echo "Gradle failed on attempt ${attempt}. Retrying after a pause." >&2
+              sleep $((attempt * 20))
+            done
+          }
           if [ "$SIGN" = "true" ]; then
-            ./gradlew assembleRelease --no-daemon -PstationVersion="$VERSION"
+            gradlew_retry assembleRelease --no-daemon -PstationVersion="$VERSION"
             signed="app/build/outputs/apk/release/app-release.apk"
             unsigned="app/build/outputs/apk/release/app-release-unsigned.apk"
             if [ ! -f "$signed" ]; then
@@ -125,7 +139,7 @@ jobs:
             "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose \
               "$GITHUB_WORKSPACE/release-apk/mwhe-station-${VERSION}.apk"
           else
-            ./gradlew assembleDebug --no-daemon -PstationVersion="$VERSION"
+            gradlew_retry assembleDebug --no-daemon -PstationVersion="$VERSION"
             cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/release-apk/mwhe-station-${VERSION}-debug.apk"
           fi
           ls -la "$GITHUB_WORKSPACE/release-apk"

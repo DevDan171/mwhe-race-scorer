@@ -152,6 +152,9 @@ export {
   applyPunchPush,
   createPairing,
   emptySyncHub,
+  approvePairRequest,
+  clearPracticePunches,
+  denyPairRequest,
   forgetStation,
   handleSyncRequest,
   hubFromStored,
@@ -159,7 +162,11 @@ export {
   pairingFromStation,
   secretsMatch,
   setManualStart,
+  setAdminPin,
+  setDiscoveryRaces,
+  setPairingCode,
   setRoster,
+  submitPairRequest,
   setRowClock,
   storedFromHub,
   storedSyncStateSchema,
@@ -170,7 +177,9 @@ export {
   voidPunch,
   voidRiderStart,
   voidRowStart,
+  type DiscoveryRace,
   type PairingInput,
+  type PairRequest,
   type StationRecord,
   type StoredSyncState,
   type SyncHttpRequest,
@@ -178,6 +187,7 @@ export {
   type SyncHub,
   type SyncSettings,
 } from "./sync/hub.js";
+export { adminPinOk, hashAdminPin } from "./sync/pin.js";
 
 export {
   raceDayStateSchema,

@@ -27,6 +27,8 @@ export const pushPunchesMessageSchema = z.strictObject({
   deviceNow: isoTimestampSchema.optional(),
   rowStarts: z.array(rowStartSchema).optional(),
   riderStarts: z.array(riderStartSchema).optional(),
+  unsyncedCount: z.number().int().nonnegative().optional(),
+  deviceName: z.string().min(1).max(40).optional(),
 });
 
 /**
@@ -153,6 +155,8 @@ export const stationHelloSchema = z.strictObject({
   deviceNow: isoTimestampSchema,
   batteryPercent: z.number().int().min(0).max(100).nullable().optional(),
   rosterVersion: z.number().int().nonnegative(),
+  unsyncedCount: z.number().int().nonnegative().optional(),
+  deviceName: z.string().min(1).max(40).optional(),
 });
 
 export const versionBlockReasonSchema = z.enum(["app_version_mismatch"]);
@@ -167,6 +171,11 @@ export const stationHelloAckSchema = z.strictObject({
   hubVersion: z.string().min(1),
   rosterDeltas: z.array(rosterDeltaMessageSchema),
   clockOffsetWarnMs: z.number().int().nonnegative(),
+  adminPinHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable()
+    .optional(),
 });
 
 export const syncResultSchema = z.strictObject({
@@ -182,6 +191,11 @@ export const syncResultSchema = z.strictObject({
   hubVersion: z.string().min(1),
   reason: versionBlockReasonSchema.nullable(),
   clockOffsetWarnMs: z.number().int().nonnegative(),
+  adminPinHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable()
+    .optional(),
 });
 
 export const rosterSyncSchema = z.strictObject({

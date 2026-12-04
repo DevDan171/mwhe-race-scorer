@@ -9,7 +9,7 @@ describe("sync sqlite", () => {
     const store = createSyncStore(db);
     await store.save({
       schemaVersion: 1,
-      settings: { clockOffsetWarnMs: 2_000, minPassGapMs: 120_000 },
+      settings: { clockOffsetWarnMs: 2_000, minPassGapMs: 120_000, adminPinHash: null },
       stations: [
         {
           pairingId: "00000000-0000-4000-8000-0000000000a1",
@@ -32,6 +32,8 @@ describe("sync sqlite", () => {
           role: "check",
           startRows: [],
           revoked: false,
+          unsyncedCount: 0,
+          deviceName: null,
         },
       ],
       punches: [
@@ -49,6 +51,10 @@ describe("sync sqlite", () => {
       rowStarts: [],
       riderStarts: [],
       manualStarts: [],
+      pairRequests: [],
+      pairingCode: null,
+      pairingCodeExpiresAt: null,
+      discoveryRaces: [],
     });
     const reopened = createSyncStore(
       await createSqlJsExecutor({ bytes: db.exportBytes() }),

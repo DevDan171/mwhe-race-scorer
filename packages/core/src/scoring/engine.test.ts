@@ -597,4 +597,21 @@ describe("scoreRace", () => {
     });
     expect(row(result.payload.rows, 1).checkResults[0]?.overLimit).toBe(false);
   });
+
+  it("does not score a practice punch", () => {
+    const result = scoreRace(
+      makeScoreInput({
+        riders: [alex],
+        startTimes: [makeStart(1)],
+        punches: [
+          {
+            ...makePunch({ n: 1, riderNumber: 1, checkId: "cp1", offsetSeconds: 60 }),
+            practice: true,
+          },
+        ],
+      }),
+    );
+    expect(row(result.payload.rows, 1).checks).toBe(0);
+    expect(result.payload.rows[0]?.checkResults).toEqual([]);
+  });
 });

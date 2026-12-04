@@ -203,6 +203,80 @@ pub async fn sync_set_station_apk(
 }
 
 #[tauri::command]
+pub async fn sync_set_discovery(state: State<'_, SyncApp>, races: Value) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    hub.set_discovery(races);
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
+pub async fn sync_set_pairing_code(
+    state: State<'_, SyncApp>,
+    code: String,
+    expiresAt: String,
+) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    hub.set_pairing_code(&code, &expiresAt)?;
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
+pub async fn sync_set_admin_pin(
+    state: State<'_, SyncApp>,
+    pin: Option<String>,
+) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    let hash = match pin.as_deref().map(str::trim).filter(|pin| !pin.is_empty()) {
+        Some(pin) => {
+            if !pin.chars().all(|ch| ch.is_ascii_digit()) || !(4..=8).contains(&pin.len()) {
+                return Err("The PIN is 4 to 8 digits.".into());
+            }
+            Some(mwhe_sync_server::hash_admin_pin(pin))
+        }
+        None => None,
+    };
+    hub.set_admin_pin_hash(hash);
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
+pub async fn sync_approve_pair(state: State<'_, SyncApp>, requestId: String) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    let reply = hub.approve_request(&requestId, &mwhe_sync_server::hub_now());
+    if reply.status >= 400 {
+        return Err(reply.body.get("message").and_then(|value| value.as_str()).unwrap_or("Could not approve.").into());
+    }
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
+pub async fn sync_deny_pair(state: State<'_, SyncApp>, requestId: String) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    let reply = hub.deny_request(&requestId, &mwhe_sync_server::hub_now());
+    if reply.status >= 400 {
+        return Err(reply.body.get("message").and_then(|value| value.as_str()).unwrap_or("Could not deny.").into());
+    }
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
+pub async fn sync_clear_practice(state: State<'_, SyncApp>) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    for punch in &mut hub.punches {
+        if punch.practice == Some(true) {
+            punch.voided = true;
+        }
+    }
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
 pub async fn sync_forget_station(
     state: State<'_, SyncApp>,
     pairingId: String,

@@ -16,4 +16,10 @@ commands.allow = [
   "sync_set_row_clock",
   "sync_set_station_apk",
   "sync_forget_station",
+  "sync_set_discovery",
+  "sync_set_pairing_code",
+  "sync_set_admin_pin",
+  "sync_approve_pair",
+  "sync_deny_pair",
+  "sync_clear_practice",
 ]

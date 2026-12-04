@@ -33,6 +33,8 @@ export function Stations() {
   const [warnSeconds, setWarnSeconds] = useState("2");
   const [forgetFor, setForgetFor] = useState<string | null>(null);
   const [forgetWord, setForgetWord] = useState("");
+  const [pairDigits, setPairDigits] = useState("");
+  const [adminPin, setAdminPin] = useState("");
 
   const state = hub.state;
   const view = sync.view;
@@ -48,6 +50,39 @@ export function Stations() {
       ),
     [view, eventId],
   );
+  const published = useRef(false);
+  useEffect(() => {
+    if (!sync.ready || !state || published.current) return;
+    published.current = true;
+    const current = primaryRace(state.race.races);
+    const checks = [...current.checks].sort((a, b) => a.order - b.order);
+    const finish = checks.at(-1);
+    const listed = [
+      { checkId: "start", checkName: "Start", role: "start" as const },
+      ...checks
+        .filter((check) => check.id !== finish?.id)
+        .map((check) => ({
+          checkId: check.id,
+          checkName: check.name,
+          role: "check" as const,
+        })),
+      ...(finish
+        ? [{ checkId: finish.id, checkName: finish.name, role: "finish" as const }]
+        : []),
+    ];
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    setPairDigits(code);
+    void sync.setDiscovery([
+      {
+        eventId: state.race.event.id,
+        eventName: state.race.event.name,
+        raceId: current.id,
+        raceName: current.name,
+        stations: listed,
+      },
+    ]);
+    void sync.setPairingCode(code, new Date(Date.now() + 10 * 60 * 1000).toISOString());
+  }, [sync, state]);
 
   if (!state) {
     return (
@@ -90,6 +125,18 @@ export function Stations() {
       {error ? <Banner tone="error">{error}</Banner> : null}
       {sync.error ? <Banner tone="error">{sync.error}</Banner> : null}
       {!sync.ready ? <Banner tone="info">Opening the station listener…</Banner> : null}
+      {punches.some((punch) => punch.practice && !punch.voided) ? (
+        <Banner tone="info">
+          Practice punches are on this laptop. They are not scored.
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void run(() => sync.clearPractice())}
+          >
+            Clear practice punches
+          </button>
+        </Banner>
+      ) : null}
 
       <section className="card" style={{ padding: 16 }}>
         <h2>Listener</h2>
@@ -107,6 +154,52 @@ export function Stations() {
             ))}
           </ul>
         )}
+        <p className="hint">
+          If phones cannot find this laptop, allow MWHE Race Scorer through Windows
+          Firewall on private networks. It needs inbound TCP 8788 and UDP 8789. The
+          installer adds those rules when Windows allows it.
+        </p>
+        {pairDigits ? (
+          <p style={{ fontSize: 48, letterSpacing: 8, margin: "12px 0" }}>{pairDigits}</p>
+        ) : null}
+        {(view?.pairRequests ?? [])
+          .filter((request) => request.status === "pending")
+          .map((request) => (
+            <div key={request.id}>
+              <p>
+                {request.deviceName} wants {request.checkName} on {request.raceName}.
+              </p>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => void run(() => sync.approvePair(request.id))}
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void run(() => sync.denyPair(request.id))}
+              >
+                Deny
+              </button>
+            </div>
+          ))}
+        <Field label="Admin PIN for the phones">
+          <input
+            value={adminPin}
+            onChange={(event) => setAdminPin(event.target.value)}
+            inputMode="numeric"
+            autoComplete="off"
+          />
+        </Field>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void run(() => sync.setAdminPin(adminPin.trim() || null))}
+        >
+          Save PIN
+        </button>
         <Field
           label="Warn when a phone clock is off by at least (seconds)"
           hint="Default is 2 seconds. The punch time is still the phone's own clock."
@@ -250,6 +343,7 @@ export function Stations() {
               <th>PHONE</th>
               <th>LAST SYNC</th>
               <th>PUNCHES</th>
+              <th>UNSYNCED</th>
               <th>CLOCK</th>
               <th>APP</th>
               <th>BATTERY</th>
@@ -259,7 +353,7 @@ export function Stations() {
           <tbody>
             {stations.length === 0 ? (
               <tr>
-                <td colSpan={8}>No phones paired for this event yet.</td>
+                <td colSpan={9}>No phones paired for this event yet.</td>
               </tr>
             ) : (
               stations.map((station) => {
@@ -292,6 +386,9 @@ export function Stations() {
                       {mine.length - active > 0
                         ? ` (${mine.length - active} voided)`
                         : ""}
+                    </td>
+                    <td>
+                      {station.unsyncedCount === 0 ? "All synced" : station.unsyncedCount}
                     </td>
                     <td>
                       {offset === null ? "—" : formatClockOffset(offset)}

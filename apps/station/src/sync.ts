@@ -12,6 +12,7 @@ import {
   applySyncResult,
   emptyRosterVersion,
   markRevoked,
+  unsyncedCount,
   type StationState,
 } from "./station-state";
 import { APP_VERSION } from "./version";
@@ -51,6 +52,7 @@ export async function syncWithHub(
         deviceNow: input.deviceNow,
         batteryPercent: input.batteryPercent,
         rosterVersion: emptyRosterVersion(state),
+        unsyncedCount: unsyncedCount(state),
       },
     );
     if (!hello.ok) return refused(state, hello);
@@ -73,6 +75,7 @@ export async function syncWithHub(
         batteryPercent: input.batteryPercent,
         rosterVersion: emptyRosterVersion(next),
         punches: next.punches,
+        unsyncedCount: unsyncedCount(next),
         ...(next.rowStarts.length > 0 ? { rowStarts: next.rowStarts } : {}),
         ...(next.riderStarts.length > 0 ? { riderStarts: next.riderStarts } : {}),
       },

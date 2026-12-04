@@ -27,9 +27,37 @@ pub fn router(hub: SharedHub) -> Router {
 pub async fn listen(hub: SharedHub, port: u16) -> std::io::Result<SocketAddr> {
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let address = listener.local_addr()?;
-    let app = router(hub);
+    let app = router(hub.clone());
     tokio::spawn(async move {
         axum::serve(listener, app).await.ok();
+    });
+    let discovery = hub.clone();
+    tokio::spawn(async move {
+        let Ok(socket) = tokio::net::UdpSocket::bind("0.0.0.0:0").await else {
+            return;
+        };
+        let _ = socket.set_broadcast(true);
+        loop {
+            let name = {
+                let guard = discovery.read().await;
+                guard
+                    .discovery_races
+                    .get(0)
+                    .and_then(|race| race.get("eventName"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("MWHE")
+                    .to_string()
+            };
+            let packet = serde_json::json!({
+                "type": "mwhe-hub",
+                "port": port,
+                "name": name,
+            });
+            let _ = socket
+                .send_to(packet.to_string().as_bytes(), "255.255.255.255:8789")
+                .await;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
     });
     Ok(address)
 }

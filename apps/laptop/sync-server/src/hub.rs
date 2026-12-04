@@ -35,6 +35,10 @@ pub struct Station {
     pub start_rows: Vec<StartRowBrief>,
     #[serde(default)]
     pub revoked: bool,
+    #[serde(default)]
+    pub unsynced_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 fn role_check() -> String {
@@ -116,6 +120,8 @@ pub struct Punch {
     pub clock_offset_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_number: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub practice: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,6 +157,11 @@ pub struct Hub {
     roster: Vec<RosterDelta>,
     pub hub_version: String,
     station_update: Option<StationApk>,
+    pub pair_requests: Vec<Value>,
+    pub pairing_code: Option<String>,
+    pub pairing_code_expires: Option<String>,
+    pub admin_pin_hash: Option<String>,
+    pub discovery_races: Value,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +189,8 @@ pub struct Snapshot {
 pub struct WarnSetting {
     pub clock_offset_warn_ms: i64,
     pub min_pass_gap_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pin_hash: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,6 +248,11 @@ impl Hub {
             roster: Vec::new(),
             hub_version: version.to_string(),
             station_update: None,
+            pair_requests: Vec::new(),
+            pairing_code: None,
+            pairing_code_expires: None,
+            admin_pin_hash: None,
+            discovery_races: json!([]),
         }
     }
 
@@ -285,6 +303,7 @@ impl Hub {
             settings: WarnSetting {
                 clock_offset_warn_ms: self.settings_warn_ms,
                 min_pass_gap_ms: self.settings_gap_ms,
+                admin_pin_hash: self.admin_pin_hash.clone(),
             },
             stations: self.stations.clone(),
             punches: self.punches.clone(),
@@ -303,6 +322,7 @@ impl Hub {
                 settings: WarnSetting {
                     clock_offset_warn_ms: self.settings_warn_ms,
                     min_pass_gap_ms: self.settings_gap_ms,
+                    admin_pin_hash: self.admin_pin_hash.clone(),
                 },
                 stations: Vec::new(),
                 punches: Vec::new(),
@@ -337,6 +357,7 @@ impl Hub {
         self.hub_version = version.to_string();
         self.settings_warn_ms = incoming.settings.clock_offset_warn_ms;
         self.settings_gap_ms = incoming.settings.min_pass_gap_ms;
+        self.admin_pin_hash = incoming.settings.admin_pin_hash;
         self.roster = roster;
         self.punches = punches;
         self.row_starts = row_starts;
@@ -383,6 +404,8 @@ impl Hub {
             role: input.role.clone(),
             start_rows: input.start_rows.clone(),
             revoked: false,
+            unsynced_count: 0,
+            device_name: None,
         });
         Ok(payload)
     }
@@ -510,6 +533,24 @@ impl Hub {
 
     pub fn handle(&mut self, method: &str, path: &str, authorization: Option<&str>, body: Option<Value>, now: &str) -> HttpReply {
         let route = path.split('?').next().unwrap_or(path);
+        if method.eq_ignore_ascii_case("GET") && route == "/sync/discover" {
+            return HttpReply {
+                status: 200,
+                body: json!({
+                    "schemaVersion": 1,
+                    "type": "hub_discover",
+                    "port": SYNC_PORT,
+                    "races": self.discovery_races,
+                }),
+            };
+        }
+        if method.eq_ignore_ascii_case("POST") && route == "/sync/pair-request" {
+            return self.pair_request(body, now);
+        }
+        if method.eq_ignore_ascii_case("GET") && route.starts_with("/sync/pair-request/") {
+            let id = route.trim_start_matches("/sync/pair-request/");
+            return self.pair_status(id, now);
+        }
         if method.eq_ignore_ascii_case("GET") && route == "/health" {
             return HttpReply {
                 status: 200,
@@ -530,6 +571,159 @@ impl Hub {
             status: 404,
             body: error_body("bad_request", "That sync address does not exist."),
         }
+    }
+
+    fn pair_request(&mut self, body: Option<Value>, now: &str) -> HttpReply {
+        self.expire_pair_requests(now);
+        let Some(body) = body else {
+            return bad("That pairing request was not understood.");
+        };
+        let device_id = body.get("deviceId").and_then(Value::as_str).unwrap_or("").to_string();
+        let device_name = body.get("deviceName").and_then(Value::as_str).unwrap_or("").to_string();
+        let hub_url = body.get("hubUrl").and_then(Value::as_str).unwrap_or("").to_string();
+        let code = body.get("code").and_then(Value::as_str).map(str::to_string);
+        if device_id.is_empty() || device_name.is_empty() || hub_url.is_empty() || device_name.len() > 40 {
+            return bad("That pairing request was not understood.");
+        }
+        if let Some(code) = code.as_deref() {
+            let fresh = self
+                .pairing_code_expires
+                .as_deref()
+                .is_some_and(|expires| expires > now);
+            if !fresh || self.pairing_code.as_deref() != Some(code) {
+                return HttpReply {
+                    status: 401,
+                    body: error_body("unauthorized", "That pairing code is not the one on the laptop."),
+                };
+            }
+        } else {
+            let pending = self
+                .pair_requests
+                .iter()
+                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("pending"))
+                .count();
+            let recent = self.pair_requests.iter().any(|entry| {
+                entry.get("status").and_then(Value::as_str) == Some("pending")
+                    && entry.get("deviceId").and_then(Value::as_str) == Some(device_id.as_str())
+                    && entry.get("createdAt").and_then(Value::as_str).is_some_and(|created| {
+                        chrono_gap_under(created, now, 15)
+                    })
+            });
+            if recent || pending >= 8 {
+                return HttpReply {
+                    status: 429,
+                    body: error_body("conflict", "Wait a moment before asking to pair again."),
+                };
+            }
+        }
+        let id = Uuid::new_v4().to_string();
+        let mut request = body;
+        request["id"] = json!(id);
+        request["status"] = json!("pending");
+        request["createdAt"] = json!(now);
+        request["pairing"] = Value::Null;
+        if code.is_some() {
+            self.pair_requests.push(request);
+            return self.approve_request(&id, now);
+        }
+        self.pair_requests.push(request);
+        HttpReply {
+            status: 202,
+            body: json!({ "status": "pending", "requestId": id }),
+        }
+    }
+
+    pub fn approve_request(&mut self, id: &str, now: &str) -> HttpReply {
+        self.expire_pair_requests(now);
+        let Some(index) = self.pair_requests.iter().position(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some(id)
+                && entry.get("status").and_then(Value::as_str) == Some("pending")
+        }) else {
+            return bad("That pairing request is no longer waiting.");
+        };
+        let request = self.pair_requests[index].clone();
+        let input = PairingInput {
+            hub_url: request.get("hubUrl").and_then(Value::as_str).unwrap_or("").to_string(),
+            event_id: request.get("eventId").and_then(Value::as_str).unwrap_or("").to_string(),
+            event_name: request.get("eventName").and_then(Value::as_str).unwrap_or("").to_string(),
+            race_id: request.get("raceId").and_then(Value::as_str).unwrap_or("").to_string(),
+            race_name: request.get("raceName").and_then(Value::as_str).unwrap_or("").to_string(),
+            check_id: request.get("checkId").and_then(Value::as_str).unwrap_or("").to_string(),
+            check_name: request.get("checkName").and_then(Value::as_str).unwrap_or("").to_string(),
+            role: request.get("role").and_then(Value::as_str).unwrap_or("check").to_string(),
+            start_rows: Vec::new(),
+        };
+        let Ok(payload) = self.create_pairing(input, now) else {
+            return bad("The laptop could not create that pairing.");
+        };
+        let pairing = serde_json::to_value(&payload).unwrap_or(Value::Null);
+        if let Some(saved) = self.pair_requests.iter_mut().find(|entry| entry.get("id").and_then(Value::as_str) == Some(id)) {
+            saved["status"] = json!("approved");
+            saved["pairing"] = pairing.clone();
+        }
+        HttpReply {
+            status: 200,
+            body: json!({ "status": "approved", "requestId": id, "pairing": pairing }),
+        }
+    }
+
+    pub fn deny_request(&mut self, id: &str, now: &str) -> HttpReply {
+        self.expire_pair_requests(now);
+        let Some(saved) = self.pair_requests.iter_mut().find(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some(id)
+                && entry.get("status").and_then(Value::as_str) == Some("pending")
+        }) else {
+            return bad("That pairing request is no longer waiting.");
+        };
+        saved["status"] = json!("denied");
+        HttpReply { status: 200, body: json!({ "status": "denied", "requestId": id }) }
+    }
+
+    fn pair_status(&mut self, id: &str, now: &str) -> HttpReply {
+        self.expire_pair_requests(now);
+        let Some(request) = self.pair_requests.iter().find(|entry| entry.get("id").and_then(Value::as_str) == Some(id)) else {
+            return bad("That pairing request was not found.");
+        };
+        match request.get("status").and_then(Value::as_str) {
+            Some("approved") => HttpReply {
+                status: 200,
+                body: json!({ "status": "approved", "requestId": id, "pairing": request.get("pairing").cloned().unwrap_or(Value::Null) }),
+            },
+            Some("denied") => HttpReply { status: 403, body: error_body("conflict", "The laptop denied this phone.") },
+            Some("expired") => HttpReply { status: 410, body: error_body("conflict", "That pairing request expired. Ask again.") },
+            _ => HttpReply { status: 202, body: json!({ "status": "pending", "requestId": id }) },
+        }
+    }
+
+    fn expire_pair_requests(&mut self, now: &str) {
+        for request in &mut self.pair_requests {
+            if request.get("status").and_then(Value::as_str) == Some("pending") {
+                let expired = request
+                    .get("expiresAt")
+                    .and_then(Value::as_str)
+                    .is_some_and(|expires| expires <= now);
+                if expired {
+                    request["status"] = json!("expired");
+                }
+            }
+        }
+    }
+
+    pub fn set_pairing_code(&mut self, code: &str, expires: &str) -> Result<(), String> {
+        if code.len() != 6 || !code.chars().all(|ch| ch.is_ascii_digit()) {
+            return Err("The pairing code is 6 digits.".into());
+        }
+        self.pairing_code = Some(code.to_string());
+        self.pairing_code_expires = Some(expires.to_string());
+        Ok(())
+    }
+
+    pub fn set_discovery(&mut self, races: Value) {
+        self.discovery_races = races;
+    }
+
+    pub fn set_admin_pin_hash(&mut self, hash: Option<String>) {
+        self.admin_pin_hash = hash;
     }
 
     fn hello(&mut self, secret: Option<&str>, body: Option<Value>, now: &str) -> HttpReply {
@@ -568,6 +762,12 @@ impl Hub {
         station.last_sync_at = Some(now.to_string());
         station.go_live_allowed = allowed;
         station.roster_version = hello.roster_version;
+        if let Some(count) = hello.unsynced_count {
+            station.unsynced_count = count;
+        }
+        if hello.device_name.is_some() {
+            station.device_name = hello.device_name.clone();
+        }
         HttpReply {
             status: 200,
             body: json!({
@@ -580,6 +780,7 @@ impl Hub {
                 "hubVersion": self.hub_version,
                 "rosterDeltas": deltas,
                 "clockOffsetWarnMs": self.settings_warn_ms,
+                "adminPinHash": self.admin_pin_hash,
             }),
         }
     }
@@ -652,6 +853,12 @@ impl Hub {
         }
         station.last_sync_at = Some(now.to_string());
         station.go_live_allowed = allowed;
+        if let Some(count) = message.unsynced_count {
+            station.unsynced_count = count;
+        }
+        if message.device_name.is_some() {
+            station.device_name = message.device_name.clone();
+        }
         if let Some(version) = message.roster_version {
             station.roster_version = version;
         }
@@ -670,6 +877,7 @@ impl Hub {
                 "hubVersion": self.hub_version,
                 "reason": if app_version.is_some() && !allowed { json!("app_version_mismatch") } else { Value::Null },
                 "clockOffsetWarnMs": self.settings_warn_ms,
+                "adminPinHash": self.admin_pin_hash,
             }),
         }
     }
@@ -725,6 +933,10 @@ struct Hello {
     #[serde(default)]
     battery_percent: Option<i64>,
     roster_version: i64,
+    #[serde(default)]
+    unsynced_count: Option<i64>,
+    #[serde(default)]
+    device_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -753,6 +965,10 @@ struct Push {
     row_starts: Vec<RowStart>,
     #[serde(default)]
     rider_starts: Vec<RiderStart>,
+    #[serde(default)]
+    unsynced_count: Option<i64>,
+    #[serde(default)]
+    device_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -777,6 +993,8 @@ impl<'de> Deserialize<'de> for WarnSetting {
             clock_offset_warn_ms: i64,
             #[serde(default = "default_gap")]
             min_pass_gap_ms: i64,
+            #[serde(default)]
+            admin_pin_hash: Option<String>,
         }
         fn default_gap() -> i64 {
             120_000
@@ -785,6 +1003,7 @@ impl<'de> Deserialize<'de> for WarnSetting {
         Ok(WarnSetting {
             clock_offset_warn_ms: raw.clock_offset_warn_ms,
             min_pass_gap_ms: raw.min_pass_gap_ms,
+            admin_pin_hash: raw.admin_pin_hash,
         })
     }
 }
@@ -903,6 +1122,10 @@ pub fn decode_apk_base64(value: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "The station APK was not valid base64.".to_string())
 }
 
+pub fn hash_admin_pin(pin: &str) -> String {
+    sha256_hex(format!("mwhe-station-pin:{pin}").as_bytes())
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -1003,6 +1226,16 @@ fn conflict(message: &str) -> HttpReply {
         status: 409,
         body: error_body("conflict", message),
     }
+}
+
+fn chrono_gap_under(created: &str, now: &str, seconds: i64) -> bool {
+    let Ok(created) = chrono::DateTime::parse_from_rfc3339(created) else {
+        return false;
+    };
+    let Ok(now) = chrono::DateTime::parse_from_rfc3339(now) else {
+        return false;
+    };
+    (now - created).num_seconds() < seconds
 }
 
 fn error_body(error: &str, message: &str) -> Value {
@@ -1119,6 +1352,7 @@ fn assemble_frames(frames: &[QrFrame]) -> Result<Vec<Punch>, String> {
                 race_id: frame.race_id.clone(),
                 clock_offset_ms: punch.clock_offset_ms,
                 unknown_number: punch.unknown_number,
+                practice: None,
             });
         }
     }
@@ -1215,6 +1449,8 @@ mod tests {
             role: "check".into(),
             start_rows: Vec::new(),
             revoked: false,
+            unsynced_count: 0,
+            device_name: None,
         }
     }
 

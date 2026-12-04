@@ -31,6 +31,8 @@ export const punchSchema = z.strictObject({
   clockOffsetMs: z.number().int().optional(),
   /** True when the station roster did not contain this number. Never blocks the save. */
   unknownNumber: z.boolean().optional(),
+  /** A practice punch is stored and shown, and it is not scored or exported. */
+  practice: z.boolean().optional(),
 });
 
 export type Punch = z.infer<typeof punchSchema>;

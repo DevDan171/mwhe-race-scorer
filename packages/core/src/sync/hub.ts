@@ -29,6 +29,7 @@ import {
   syncErrorSchema,
   syncResultSchema,
 } from "../schemas/sync.js";
+import { hashAdminPin } from "./pin.js";
 import { SCHEMA_VERSION } from "../version.js";
 import { DEFAULT_CLOCK_OFFSET_WARN_MS, DEFAULT_MIN_PASS_GAP_MS } from "./defaults.js";
 import { dedupeRiderStarts, dedupeRowStarts } from "../scoring/start-capture.js";
@@ -59,13 +60,61 @@ export const stationRecordSchema = z.strictObject({
   startRows: z.array(startRowBriefSchema).default([]),
   /** The pairing secret no longer syncs. Punches already stored stay. */
   revoked: z.boolean().default(false),
+  unsyncedCount: z.number().int().nonnegative().default(0),
+  deviceName: z.string().min(1).max(40).nullable().default(null),
 });
 
 export type StationRecord = z.infer<typeof stationRecordSchema>;
 
+export const discoveryStationSchema = z.strictObject({
+  checkId: z.string().min(1),
+  checkName: z.string().min(1),
+  role: stationRoleSchema,
+});
+
+export const discoveryRaceSchema = z.strictObject({
+  eventId: z.string().min(1),
+  eventName: z.string().min(1),
+  raceId: z.string().min(1),
+  raceName: z.string().min(1),
+  stations: z.array(discoveryStationSchema),
+});
+
+export type DiscoveryRace = z.infer<typeof discoveryRaceSchema>;
+
+export const pairRequestSchema = z.strictObject({
+  id: z.uuid(),
+  deviceId: z.string().min(1),
+  deviceName: z.string().min(1).max(40),
+  eventId: z.string().min(1),
+  eventName: z.string().min(1),
+  raceId: z.string().min(1),
+  raceName: z.string().min(1),
+  checkId: z.string().min(1),
+  checkName: z.string().min(1),
+  role: stationRoleSchema,
+  hubUrl: z.string().min(1),
+  createdAt: isoTimestampSchema,
+  expiresAt: isoTimestampSchema,
+  status: z.enum(["pending", "approved", "denied", "expired"]),
+  pairing: stationPairingSchema.nullable(),
+});
+
+export type PairRequest = z.infer<typeof pairRequestSchema>;
+
+const PAIR_REQUEST_MS = 120_000;
+const PAIR_REQUEST_GAP_MS = 15_000;
+const PAIR_REQUEST_MAX = 8;
+
 export const syncSettingsSchema = z.strictObject({
   clockOffsetWarnMs: z.number().int().nonnegative(),
   minPassGapMs: z.number().int().nonnegative().default(DEFAULT_MIN_PASS_GAP_MS),
+  /** SHA-256 of the station admin PIN. Null until the laptop sets one. */
+  adminPinHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable()
+    .default(null),
 });
 
 export type SyncSettings = z.infer<typeof syncSettingsSchema>;
@@ -80,6 +129,14 @@ export const syncHubSchema = z.strictObject({
   manualStarts: z.array(startTimeSchema).default([]),
   rosterDeltas: z.array(rosterDeltaMessageSchema),
   hubVersion: z.string().min(1),
+  pairRequests: z.array(pairRequestSchema).default([]),
+  pairingCode: z
+    .string()
+    .regex(/^\d{6}$/)
+    .nullable()
+    .default(null),
+  pairingCodeExpiresAt: isoTimestampSchema.nullable().default(null),
+  discoveryRaces: z.array(discoveryRaceSchema).default([]),
 });
 
 export type SyncHub = z.infer<typeof syncHubSchema>;
@@ -93,6 +150,14 @@ export const storedSyncStateSchema = z.strictObject({
   rowStarts: z.array(rowStartSchema).default([]),
   riderStarts: z.array(riderStartSchema).default([]),
   manualStarts: z.array(startTimeSchema).default([]),
+  pairRequests: z.array(pairRequestSchema).default([]),
+  pairingCode: z
+    .string()
+    .regex(/^\d{6}$/)
+    .nullable()
+    .default(null),
+  pairingCodeExpiresAt: isoTimestampSchema.nullable().default(null),
+  discoveryRaces: z.array(discoveryRaceSchema).default([]),
 });
 
 export type StoredSyncState = z.infer<typeof storedSyncStateSchema>;
@@ -140,6 +205,10 @@ export function storedFromHub(hub: SyncHub): StoredSyncState {
     rowStarts: hub.rowStarts,
     riderStarts: hub.riderStarts,
     manualStarts: hub.manualStarts,
+    pairRequests: hub.pairRequests,
+    pairingCode: hub.pairingCode,
+    pairingCodeExpiresAt: hub.pairingCodeExpiresAt,
+    discoveryRaces: hub.discoveryRaces,
   });
 }
 
@@ -333,6 +402,225 @@ export function voidPunch(hub: SyncHub, uuid: string): SyncHub {
   return { ...hub, punches };
 }
 
+export function setDiscoveryRaces(
+  hub: SyncHub,
+  races: readonly DiscoveryRace[],
+): SyncHub {
+  return { ...hub, discoveryRaces: races.map((race) => discoveryRaceSchema.parse(race)) };
+}
+
+export function setPairingCode(hub: SyncHub, code: string, expiresAt: string): SyncHub {
+  if (!/^\d{6}$/.test(code)) throw new Error("The pairing code is 6 digits.");
+  return {
+    ...hub,
+    pairingCode: code,
+    pairingCodeExpiresAt: isoTimestampSchema.parse(expiresAt),
+  };
+}
+
+export async function setAdminPin(hub: SyncHub, pin: string | null): Promise<SyncHub> {
+  const trimmed = pin?.trim() ?? "";
+  if (!trimmed) return { ...hub, settings: { ...hub.settings, adminPinHash: null } };
+  if (!/^\d{4,8}$/.test(trimmed)) throw new Error("The PIN is 4 to 8 digits.");
+  return {
+    ...hub,
+    settings: { ...hub.settings, adminPinHash: await hashAdminPin(trimmed) },
+  };
+}
+
+export function clearPracticePunches(hub: SyncHub): SyncHub {
+  return {
+    ...hub,
+    punches: hub.punches.map((punch) =>
+      punch.practice ? { ...punch, voided: true } : punch,
+    ),
+  };
+}
+
+const pairAskSchema = z.strictObject({
+  schemaVersion: schemaVersionSchema,
+  type: z.literal("pair_request"),
+  deviceId: z.string().min(1),
+  deviceName: z.string().min(1).max(40),
+  eventId: z.string().min(1),
+  eventName: z.string().min(1),
+  raceId: z.string().min(1),
+  raceName: z.string().min(1),
+  checkId: z.string().min(1),
+  checkName: z.string().min(1),
+  role: stationRoleSchema,
+  hubUrl: z.string().min(1),
+  code: z
+    .string()
+    .regex(/^\d{6}$/)
+    .optional(),
+});
+
+function storedRequest(ask: z.infer<typeof pairAskSchema>, now: string): PairRequest {
+  return pairRequestSchema.parse({
+    id: crypto.randomUUID(),
+    deviceId: ask.deviceId,
+    deviceName: ask.deviceName,
+    eventId: ask.eventId,
+    eventName: ask.eventName,
+    raceId: ask.raceId,
+    raceName: ask.raceName,
+    checkId: ask.checkId,
+    checkName: ask.checkName,
+    role: ask.role,
+    hubUrl: ask.hubUrl,
+    createdAt: now,
+    expiresAt: new Date(Date.parse(now) + PAIR_REQUEST_MS).toISOString(),
+    status: "pending",
+    pairing: null,
+  });
+}
+
+function expireRequests(hub: SyncHub, now: string): SyncHub {
+  const nowMs = Date.parse(now);
+  return {
+    ...hub,
+    pairRequests: hub.pairRequests.map((request) =>
+      request.status === "pending" && Date.parse(request.expiresAt) <= nowMs
+        ? { ...request, status: "expired" }
+        : request,
+    ),
+  };
+}
+
+function issuePairing(hub: SyncHub, request: PairRequest, now: string): SyncHub {
+  const created = createPairing(hub, {
+    hubUrl: request.hubUrl,
+    eventId: request.eventId,
+    eventName: request.eventName,
+    raceId: request.raceId,
+    raceName: request.raceName,
+    checkId: request.checkId,
+    checkName: request.checkName,
+    role: request.role,
+    now,
+    secret: newPairingSecret(),
+    pairingId: crypto.randomUUID(),
+  });
+  return {
+    ...created.hub,
+    pairRequests: created.hub.pairRequests.map((entry) =>
+      entry.id === request.id
+        ? { ...entry, status: "approved", pairing: created.payload }
+        : entry,
+    ),
+  };
+}
+
+export function submitPairRequest(hub: SyncHub, body: unknown, now: string): HubAnswer {
+  const current = expireRequests(hub, now);
+  const parsed = pairAskSchema.safeParse(body);
+  if (!parsed.success)
+    return badRequest(current, "That pairing request was not understood.");
+  const ask = parsed.data;
+  if (ask.code) {
+    const expires = current.pairingCodeExpiresAt;
+    const fresh = expires ? Date.parse(expires) > Date.parse(now) : false;
+    if (!fresh || ask.code !== current.pairingCode) {
+      return {
+        hub: current,
+        status: 401,
+        body: errorBody(
+          "unauthorized",
+          "That pairing code is not the one on the laptop.",
+        ),
+      };
+    }
+    const request = storedRequest(ask, now);
+    const withRequest = { ...current, pairRequests: [...current.pairRequests, request] };
+    const issued = issuePairing(withRequest, request, now);
+    const saved = issued.pairRequests.find((entry) => entry.id === request.id);
+    return {
+      hub: issued,
+      status: 200,
+      body: { status: "approved", requestId: request.id, pairing: saved?.pairing },
+    };
+  }
+  const pending = current.pairRequests.filter((entry) => entry.status === "pending");
+  const recent = pending.find(
+    (entry) =>
+      entry.deviceId === ask.deviceId &&
+      Date.parse(now) - Date.parse(entry.createdAt) < PAIR_REQUEST_GAP_MS,
+  );
+  if (recent || pending.length >= PAIR_REQUEST_MAX) {
+    return {
+      hub: current,
+      status: 429,
+      body: errorBody("conflict", "Wait a moment before asking to pair again."),
+    };
+  }
+  const request = storedRequest(ask, now);
+  return {
+    hub: { ...current, pairRequests: [...current.pairRequests, request] },
+    status: 202,
+    body: { status: "pending", requestId: request.id, expiresAt: request.expiresAt },
+  };
+}
+
+export function approvePairRequest(
+  hub: SyncHub,
+  requestId: string,
+  now: string,
+): SyncHub {
+  const current = expireRequests(hub, now);
+  const request = current.pairRequests.find((entry) => entry.id === requestId);
+  if (!request || request.status !== "pending") {
+    throw new Error("That pairing request is no longer waiting.");
+  }
+  return issuePairing(current, request, now);
+}
+
+export function denyPairRequest(hub: SyncHub, requestId: string, now: string): SyncHub {
+  const current = expireRequests(hub, now);
+  const request = current.pairRequests.find((entry) => entry.id === requestId);
+  if (!request || request.status !== "pending") {
+    throw new Error("That pairing request is no longer waiting.");
+  }
+  return {
+    ...current,
+    pairRequests: current.pairRequests.map((entry) =>
+      entry.id === requestId ? { ...entry, status: "denied", pairing: null } : entry,
+    ),
+  };
+}
+
+function pairRequestStatus(hub: SyncHub, requestId: string, now: string): HubAnswer {
+  const current = expireRequests(hub, now);
+  const request = current.pairRequests.find((entry) => entry.id === requestId);
+  if (!request) return badRequest(current, "That pairing request was not found.");
+  if (request.status === "approved") {
+    return {
+      hub: current,
+      status: 200,
+      body: { status: "approved", requestId, pairing: request.pairing },
+    };
+  }
+  if (request.status === "denied") {
+    return {
+      hub: current,
+      status: 403,
+      body: errorBody("conflict", "The laptop denied this phone."),
+    };
+  }
+  if (request.status === "expired") {
+    return {
+      hub: current,
+      status: 410,
+      body: errorBody("conflict", "That pairing request expired. Ask again."),
+    };
+  }
+  return {
+    hub: current,
+    status: 202,
+    body: { status: "pending", requestId, expiresAt: request.expiresAt },
+  };
+}
+
 export function handleSyncRequest(
   hub: SyncHub,
   request: SyncHttpRequest,
@@ -347,6 +635,30 @@ export function handleSyncRequest(
         body: { ok: true, app: "mwhe-laptop", version: hub.hubVersion },
       },
     };
+  }
+
+  if (method === "GET" && path === "/sync/discover") {
+    return {
+      hub,
+      response: {
+        status: 200,
+        body: {
+          schemaVersion: SCHEMA_VERSION,
+          type: "hub_discover",
+          port: 8788,
+          races: hub.discoveryRaces,
+        },
+      },
+    };
+  }
+  if (method === "POST" && path === "/sync/pair-request") {
+    const answer = submitPairRequest(hub, request.body, request.laptopNow);
+    return { hub: answer.hub, response: { status: answer.status, body: answer.body } };
+  }
+  if (method === "GET" && path.startsWith("/sync/pair-request/")) {
+    const requestId = path.slice("/sync/pair-request/".length);
+    const answer = pairRequestStatus(hub, requestId, request.laptopNow);
+    return { hub: answer.hub, response: { status: answer.status, body: answer.body } };
   }
 
   const secret = bearer(header(request.headers, "authorization"));
@@ -400,6 +712,8 @@ export function applyHello(
     lastSyncAt: laptopNow,
     goLiveAllowed: allowed,
     rosterVersion: hello.rosterVersion,
+    unsyncedCount: hello.unsyncedCount ?? station.unsyncedCount,
+    deviceName: hello.deviceName ?? station.deviceName,
   });
   const ack = stationHelloAckSchema.parse({
     schemaVersion: SCHEMA_VERSION,
@@ -411,6 +725,7 @@ export function applyHello(
     hubVersion: hub.hubVersion,
     rosterDeltas: deltasSince(hub, station.eventId, hello.rosterVersion),
     clockOffsetWarnMs: hub.settings.clockOffsetWarnMs,
+    adminPinHash: hub.settings.adminPinHash,
   });
   return { hub: replaceStation(hub, next), status: 200, body: ack };
 }
@@ -468,6 +783,8 @@ export function applyPunchPush(
     lastSyncAt: laptopNow,
     goLiveAllowed: allowed,
     rosterVersion: message.rosterVersion ?? station.rosterVersion,
+    unsyncedCount: message.unsyncedCount ?? station.unsyncedCount,
+    deviceName: message.deviceName ?? station.deviceName,
   });
   const since = message.rosterVersion ?? station.rosterVersion;
   const result = syncResultSchema.parse({
@@ -483,6 +800,7 @@ export function applyPunchPush(
     hubVersion: hub.hubVersion,
     reason: appVersion && !allowed ? "app_version_mismatch" : null,
     clockOffsetWarnMs: hub.settings.clockOffsetWarnMs,
+    adminPinHash: hub.settings.adminPinHash,
   });
   return {
     hub: replaceStation(
