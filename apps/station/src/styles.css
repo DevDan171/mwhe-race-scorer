@@ -256,6 +256,35 @@ ul.roster li {
   color: #ffe14a;
 }
 
+.app.tint-ok {
+  box-shadow: inset 0 0 0 10px #137333;
+}
+
+.app.tint-bad {
+  box-shadow: inset 0 0 0 10px #b00020;
+}
+
+.phone-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.race-clock {
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.last {
+  font-weight: 800;
+}
+
+.last.bad {
+  color: #9b0018;
+  font-weight: 800;
+}
+
 .flash.saved {
   background: #137333;
   color: #fff;

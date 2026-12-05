@@ -64,8 +64,9 @@ export function App() {
   const [digits, setDigits] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [unknownPunch, setUnknownPunch] = useState<string | null>(null);
+  const [tint, setTint] = useState<"ok" | "bad" | null>(null);
+  const [lastLine, setLastLine] = useState<string | null>(null);
+  const tintToken = useRef(0);
   const [doubleTap, setDoubleTap] = useState<string | null>(null);
   const [undoOpen, setUndoOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -216,7 +217,7 @@ export function App() {
   }, [stationReady, stationLive, stationHub, debugBuild]);
 
   useEffect(() => {
-    if (!state?.live || !state.setup) return;
+    if (!state?.live || !state.setup || state.setup.raceEndedAt) return;
     const body = `${state.setup.checkName}. Punches stay on this phone.`;
     void setStationAwake(true, body);
     const onVisible = () => {
@@ -227,7 +228,7 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisible);
       void setStationAwake(false, body);
     };
-  }, [state?.live, state?.setup]);
+  }, [state?.live, state?.setup, state?.setup?.raceEndedAt]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -261,12 +262,22 @@ export function App() {
     return run;
   }
 
+  function showSaved(line: string, tone: "ok" | "bad", beep: boolean) {
+    const token = tintToken.current + 1;
+    tintToken.current = token;
+    setLastLine(line);
+    setTint(tone);
+    confirmSaved(beep, tone === "bad" ? "unknown" : "saved");
+    window.setTimeout(() => {
+      if (tintToken.current === token) setTint(null);
+    }, 700);
+  }
+
   async function punch(confirm: boolean) {
     if (busy) return;
     const entered = digitsRef.current;
     let savedLabel: string | null = null;
-    let savedFlash: string | null = null;
-    let unknownNumber: string | null = null;
+    let tone: "ok" | "bad" = "ok";
     let warned = false;
     let beep = false;
     setBusy(true);
@@ -280,15 +291,12 @@ export function App() {
         const rider = decision.state.roster?.riders.find(
           (entry) => entry.number === decision.punch.riderNumber,
         );
+        tone = decision.unknown || !rider ? "bad" : "ok";
         savedLabel = rider
-          ? `${decision.punch.riderNumber} ${rider.name} ${rider.class}`
+          ? `Last: #${decision.punch.riderNumber} ${rider.name} (${rider.class}), saved`
           : decision.unknown
-            ? `${decision.punch.riderNumber} is not on the roster. Saved anyway.`
-            : `${decision.punch.riderNumber} saved. The roster is not on this phone yet.`;
-        savedFlash = rider
-          ? `saved:${decision.punch.riderNumber}\n${rider.name}\n${rider.class}`
-          : null;
-        if (decision.unknown) unknownNumber = String(decision.punch.riderNumber);
+            ? `Last: #${decision.punch.riderNumber} is not on the roster. Saved anyway.`
+            : `Last: #${decision.punch.riderNumber} saved. Roster not on this phone yet.`;
         beep = decision.state.settings.beepOnSave;
         return decision.state;
       });
@@ -296,20 +304,8 @@ export function App() {
         setDigits("");
         setDoubleTap(null);
         setError(null);
-        setNotice(savedLabel);
-        if (savedFlash) {
-          setUnknownPunch(null);
-          setFlash(savedFlash);
-          confirmSaved(beep);
-          window.setTimeout(() => setFlash(null), 2000);
-        } else if (unknownNumber) {
-          setFlash(null);
-          setUnknownPunch(unknownNumber);
-          confirmSaved(beep, "unknown");
-        } else {
-          setFlash(null);
-          confirmSaved(beep);
-        }
+        setNotice(null);
+        showSaved(savedLabel, tone, beep);
       } else if (warned) {
         setDoubleTap(entered);
       } else {
@@ -337,10 +333,7 @@ export function App() {
         }
         saved = true;
         beep = decision.state.settings.beepOnSave;
-        setNotice(`${decision.label} go saved.`);
-        setFlash(`${decision.label}\nGo`);
-        confirmSaved(beep);
-        window.setTimeout(() => setFlash(null), 250);
+        showSaved(`Last: ${decision.label} started`, "ok", beep);
         return decision.state;
       });
       if (saved) {
@@ -363,6 +356,7 @@ export function App() {
     const entered = digitsRef.current;
     let saved = false;
     let warned = false;
+    let rejected = false;
     let beep = false;
     setBusy(true);
     try {
@@ -375,18 +369,19 @@ export function App() {
         );
         if (!decision.ok) {
           warned = decision.reason === "already";
+          rejected = decision.reason === "not_on_roster";
+          if (rejected) {
+            showSaved(
+              `Last: #${entered} is not on the roster.`,
+              "bad",
+              current.settings.beepOnSave,
+            );
+          }
           return current;
         }
         saved = true;
         beep = decision.state.settings.beepOnSave;
-        setNotice(
-          decision.unknown
-            ? `${decision.label} is not on the roster. Start saved anyway.`
-            : `${decision.label} start saved.`,
-        );
-        setFlash(`${decision.label}\nStart`);
-        confirmSaved(beep);
-        window.setTimeout(() => setFlash(null), 250);
+        showSaved(decision.detail ?? `Last: ${decision.label} added`, "ok", beep);
         return decision.state;
       });
       if (saved) {
@@ -395,7 +390,7 @@ export function App() {
         setError(null);
       } else if (warned) {
         setDoubleTap(entered);
-      } else {
+      } else if (!rejected) {
         setError("Enter the rider number, then start.");
       }
     } catch (caught) {
@@ -577,6 +572,10 @@ export function App() {
   }
 
   async function syncThenReset() {
+    if (resetWord.trim().toUpperCase() !== "RESET") {
+      setError("Type RESET before syncing and resetting.");
+      return;
+    }
     const ok = await syncNow();
     const current = stateRef.current;
     if (!ok || !current || !resetAllowed(current)) {
@@ -588,7 +587,7 @@ export function App() {
 
   if (bootError) {
     return (
-      <main className="app">
+      <main className={tint ? `app tint-${tint}` : "app"}>
         <h1>Punches could not be opened</h1>
         <p className="banner bad">{bootError}</p>
         <nav className="bottom-nav" aria-label="Phone">
@@ -608,7 +607,7 @@ export function App() {
 
   if (!state) {
     return (
-      <main className="app">
+      <main className={tint ? `app tint-${tint}` : "app"}>
         <h1>Opening punches…</h1>
         <nav className="bottom-nav" aria-label="Phone">
           <button type="button" onClick={goBack}>
@@ -631,7 +630,7 @@ export function App() {
     : null;
 
   return (
-    <main className="app">
+    <main className={tint ? `app tint-${tint}` : "app"}>
       <header className="top">
         <p className="eyebrow">{state.setup ? state.setup.checkName : "MWHE Station"}</p>
       </header>
@@ -891,7 +890,11 @@ export function App() {
                 }
               >
                 {race.raceName} ·{" "}
-                {station.role === "check" ? station.checkName : station.role}
+                {station.role === "start"
+                  ? "Start"
+                  : station.role === "finish"
+                    ? "Finish"
+                    : station.checkName}
               </button>
             )),
           )}
@@ -1042,6 +1045,36 @@ export function App() {
 
       {state.setup && state.live ? (
         <>
+          <header className="phone-head">
+            <h1>
+              {state.setup.role === "start"
+                ? "Start"
+                : state.setup.role === "finish"
+                  ? "Finish"
+                  : state.setup.checkName}
+            </h1>
+            <RaceClock
+              startedAt={state.setup.raceStartedAt}
+              limitMinutes={state.setup.timeLimitMinutes}
+              endedAt={state.setup.raceEndedAt}
+            />
+          </header>
+          {lastLine ? (
+            <p
+              className={
+                tint === "bad" || lastLine.includes("not on the roster")
+                  ? "last bad"
+                  : "last"
+              }
+            >
+              {lastLine}
+            </p>
+          ) : null}
+          {state.setup.raceEndedAt ? (
+            <p className="banner warn">
+              This race has ended. Later punches stay on the phone and are not scored.
+            </p>
+          ) : null}
           <p className="muted">
             {(() => {
               const count =
@@ -1075,10 +1108,7 @@ export function App() {
               state={state}
               digits={digits}
               disabled={busy}
-              onDigits={(value) => {
-                setDigits(value);
-                setFlash(null);
-              }}
+              onDigits={setDigits}
               onRow={(order) => void startRow(order, false)}
               onRider={() => void startRider(false)}
               onUndo={() => setUndoOpen(true)}
@@ -1089,10 +1119,7 @@ export function App() {
               <Keypad
                 value={digits}
                 disabled={busy}
-                onChange={(value) => {
-                  setDigits(value);
-                  setFlash(null);
-                }}
+                onChange={setDigits}
                 onPunch={() => void punch(false)}
                 actionLabel={stationRole(state) === "finish" ? "Finish" : "Punch"}
               />
@@ -1119,27 +1146,6 @@ export function App() {
         </button>
       </nav>
 
-      {flash?.startsWith("saved:") ? (
-        <div className="flash saved" aria-live="polite">
-          <p className="eyebrow">Saved</p>
-          <p>{flash.slice("saved:".length)}</p>
-        </div>
-      ) : null}
-      {unknownPunch ? (
-        <div className="dialog">
-          <div
-            className="card warn-card"
-            role="alertdialog"
-            aria-label="Not on the roster"
-          >
-            <h2>Not on the roster</h2>
-            <p>#{unknownPunch} was saved and will sync. It is not on this roster.</p>
-            <button type="button" className="wide" onClick={() => setUnknownPunch(null)}>
-              OK
-            </button>
-          </div>
-        </div>
-      ) : null}
       {doubleTap ? (
         <div className="dialog">
           <div className="card" role="alertdialog" aria-label="Possible double punch">
@@ -1317,6 +1323,42 @@ function DoubleTapField({
 
 function activePunchCount(state: StationState): number {
   return state.punches.filter((punch) => !punch.voided).length;
+}
+
+function RaceClock({
+  startedAt,
+  limitMinutes,
+  endedAt,
+}: {
+  startedAt: string | null;
+  limitMinutes: number | null;
+  endedAt: string | null;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  if (endedAt) return <p className="race-clock">Race ended</p>;
+  if (!startedAt) return <p className="race-clock">Not started</p>;
+  const elapsed = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
+  const remain = limitMinutes === null ? null : Math.max(0, limitMinutes * 60 - elapsed);
+  return (
+    <p className="race-clock">
+      {clockText(elapsed)}
+      {remain === null ? "" : ` · left ${clockText(remain)}`}
+    </p>
+  );
+}
+
+function clockText(total: number): string {
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const body = `${minutes}:${String(seconds).padStart(2, "0")}`;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : body;
 }
 
 async function readBattery(): Promise<number | null> {

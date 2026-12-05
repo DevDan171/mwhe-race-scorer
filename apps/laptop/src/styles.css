@@ -972,3 +972,33 @@ code {
     break-inside: avoid;
   }
 }
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+  z-index: 20;
+}
+
+.dialog .card {
+  background: #fff;
+  color: #111;
+  padding: 20px;
+  width: min(420px, calc(100% - 32px));
+  display: grid;
+  gap: 10px;
+}
+
+.dialog .card input,
+.dialog .card select {
+  background: #fff;
+  color: #111;
+  border: 2px solid #111;
+}
+
+.race-clock {
+  font-size: 1.4rem;
+  font-weight: 800;
+}

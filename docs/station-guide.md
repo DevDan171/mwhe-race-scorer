@@ -42,7 +42,12 @@ A debug test build says so on the setup screen and does not offer an update. Uni
 
 ## At the check
 
-- Type the rider number on the big keypad and press **Punch**. The punch is saved on the phone before anything else happens. Killing the app or rebooting the phone does not delete it. A number on the roster shows **Saved** with the number, name, and class for 2 seconds. You can type the next number immediately. A number that is not on the roster stays on a warning until you tap **OK**. It is still saved and it still syncs. The menu (☰) holds Sync now, Practice, the roster, and reset. **Back** and **Home** ask before they stop recording. **Leave** stops recording and returns to Go live. The pairing and the punches stay. Reset stays locked while a real punch has not reached the laptop. **Sync, then reset** tries the sync and resets only if every punch was acked. Practice punches do not hold reset.
+- Type the rider number on the big keypad and press **Punch**. The punch is saved on the phone before anything else happens. A saved number flashes green for under a second and leaves a one-line **Last:** note. A problem flashes red and does not wait for OK. You can type the next number immediately. The punch is still saved when the number is not on the roster. The menu (☰) holds Sync now, Practice, the roster, and reset. **Back** and **Home** ask before they stop recording. **Leave** stops recording and returns to Go live. The screen stays awake while the station is live, and it can sleep again after Leave or after the race ends. Reset stays locked while a real punch has not reached the laptop. **Sync, then reset** still requires the word RESET. Practice punches do not hold reset.
+
+A late starter on Start joins the last row of their class and takes that row's start time. The phone shows the rider, the row, and that time. An unknown number flashes red and is not added.
+
+The laptop can end the race. Punches after that time stay stored and show as after end. They are not scored. Reopen race undoes the end. The director can edit a punch on the laptop with a short reason. The original punch stays voided, so a later sync from the phone does not bring it back.
+
 - If the number is not on the roster, the phone says so and saves the punch anyway. Do not turn the rider around. Fix the roster on the laptop later.
 - If the same number is punched again within 60 seconds, the phone asks before it saves a second punch. 60 seconds is the default. The checker can change it on the phone. Set it to 0 to turn the question off.
 - **Undo last punch** voids that punch. It stays in the file. The laptop will not score it.

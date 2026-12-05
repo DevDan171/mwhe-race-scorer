@@ -1,8 +1,7 @@
 import {
   clockOffsetWarning,
   formatClockOffset,
-  primaryRace,
-  startRowsForPhone,
+  discoveryFromPackage,
   worstClockOffset,
 } from "@mwhe/core";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,39 +37,10 @@ export function Stations() {
     [view, eventId],
   );
   const published = useRef(false);
-  const planKey = state
-    ? JSON.stringify(
-        startRowsForPhone(primaryRace(state.race.races), state.race.registrations),
-      )
-    : "";
+  const planKey = state ? state.race.event.updatedAt : "";
   useEffect(() => {
     if (!sync.ready || !state) return;
-    const current = primaryRace(state.race.races);
-    const checks = [...current.checks].sort((a, b) => a.order - b.order);
-    const finish = checks.at(-1);
-    const listed = [
-      { checkId: "start", checkName: "Start", role: "start" as const },
-      ...checks
-        .filter((check) => check.id !== finish?.id)
-        .map((check) => ({
-          checkId: check.id,
-          checkName: check.name,
-          role: "check" as const,
-        })),
-      ...(finish
-        ? [{ checkId: finish.id, checkName: finish.name, role: "finish" as const }]
-        : []),
-    ];
-    void sync.setDiscovery([
-      {
-        eventId: state.race.event.id,
-        eventName: state.race.event.name,
-        raceId: current.id,
-        raceName: current.name,
-        stations: listed,
-        startRows: startRowsForPhone(current, state.race.registrations),
-      },
-    ]);
+    void sync.setDiscovery([discoveryFromPackage(state.race)]);
     if (!published.current) {
       published.current = true;
       const code = String(Math.floor(100000 + Math.random() * 900000));
@@ -256,7 +226,12 @@ export function Stations() {
                 const mine = punches.filter(
                   (punch) => punch.deviceId === station.deviceId,
                 );
-                const active = mine.filter((punch) => !punch.voided).length;
+                const starts = [
+                  ...(view?.rowStarts ?? []),
+                  ...(view?.riderStarts ?? []),
+                ].filter((start) => start.deviceId === station.deviceId && !start.voided);
+                const active =
+                  mine.filter((punch) => !punch.voided).length + starts.length;
                 const offset = worstClockOffset([
                   station.clockOffsetMs,
                   ...mine.map((punch) => punch.clockOffsetMs),
@@ -269,7 +244,7 @@ export function Stations() {
                       {station.role === "start"
                         ? "Start"
                         : station.role === "finish"
-                          ? `Finish · ${station.checkName}`
+                          ? "Finish"
                           : station.checkName}
                       <div className="hint">{station.raceName}</div>
                     </td>

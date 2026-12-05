@@ -32,6 +32,12 @@ export function Scoring() {
   const [startWhen, setStartWhen] = useState(() => toLocalInput(new Date()));
   const [rowNumber, setRowNumber] = useState("");
   const [rowWhen, setRowWhen] = useState(() => toLocalInput(new Date()));
+  const [endAsk, setEndAsk] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editNumber, setEditNumber] = useState("");
+  const [editCheck, setEditCheck] = useState("");
+  const [editWhen, setEditWhen] = useState("");
+  const [editReason, setEditReason] = useState("");
 
   const state = hub.state;
   const punches = useMemo(() => {
@@ -54,8 +60,9 @@ export function Scoring() {
       penalties: [],
       disqualifications: [],
       resultsVersion: 1,
-      resultsStatus: "provisional",
+      resultsStatus: sync.view?.raceEndedAt ? "official" : "provisional",
       publishedAt: state.downloadedAt,
+      raceEndedAt: sync.view?.raceEndedAt,
     });
   }, [state, punches, sync.view]);
 
@@ -69,6 +76,15 @@ export function Scoring() {
   }
 
   const race = primaryRace(state.race.races);
+  const endedAt = sync.view?.raceEndedAt ?? null;
+  const firstStart = [...(sync.view?.rowStarts ?? [])]
+    .filter((start) => !start.voided)
+    .sort((a, b) =>
+      (a.correctedAt ?? a.timestamp).localeCompare(b.correctedAt ?? b.timestamp),
+    )[0];
+  const raceStartedAt = firstStart
+    ? (firstStart.correctedAt ?? firstStart.timestamp)
+    : null;
   const roster = projectPhoneRoster(state.race, state.rosterVersion);
 
   async function savePaper() {
@@ -202,11 +218,58 @@ export function Scoring() {
     <div className="stack">
       <header className="page-head">
         <div>
-          <h1>Scoring · {state.race.event.name}</h1>
+          <h1>
+            {endedAt ? "Results · FINAL" : "Scoring"} · {state.race.event.name}
+          </h1>
           <p className="lede">
-            Phones and paper backups land in the same list. A voided punch does not score.
-            Results are not sent to the site from this screen.
+            {endedAt
+              ? `Ended ${formatWhen(endedAt)}. Punches after that stay in the list as after end and are not scored.`
+              : "Phones and paper backups land in the same list. A voided punch does not score. Results are not sent to the site from this screen."}
           </p>
+          <p className="race-clock">
+            {endedAt
+              ? `Race ended ${formatWhen(endedAt)}`
+              : raceStartedAt
+                ? `Race ${formatClockDuration(Date.now() - Date.parse(raceStartedAt))}${
+                    race.length.mode === "time"
+                      ? ` · left ${formatClockDuration(
+                          Math.max(
+                            0,
+                            race.length.minutes * 60_000 -
+                              (Date.now() - Date.parse(raceStartedAt)),
+                          ),
+                        )}`
+                      : ""
+                  }`
+                : "Not started"}
+          </p>
+        </div>
+        <div className="row">
+          {endedAt ? (
+            <button type="button" className="btn" onClick={() => void sync.reopenRace()}>
+              Reopen race
+            </button>
+          ) : endAsk ? (
+            <>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  setEndAsk(false);
+                  void sync.endRace(new Date().toISOString());
+                }}
+              >
+                Confirm end
+              </button>
+              <button type="button" className="btn" onClick={() => setEndAsk(false)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn" onClick={() => setEndAsk(true)}>
+              End race
+            </button>
+          )}
         </div>
       </header>
       {error ? <Banner tone="error">{error}</Banner> : null}
@@ -253,8 +316,8 @@ export function Scoring() {
       <section className="card" style={{ padding: 16 }}>
         <h2>Starts</h2>
         <p className="lede">
-          A hand-edited start beats an individual start, which beats a row go, which beats
-          the planned row clock. Edits are logged with your name.
+          A late starter takes the last row of their class, at that row's start time. A
+          hand-edited start still beats the row. Edits are logged with your name.
         </p>
         <ul>
           {(sync.view?.rowStarts ?? [])
@@ -387,19 +450,45 @@ export function Scoring() {
                       {punch.voided ? " voided" : ""}
                     </td>
                     <td>{checkName(state.race, punch.checkId)}</td>
-                    <td>{formatWhen(punch.timestamp)}</td>
+                    <td>
+                      {formatWhen(punch.correctedAt ?? punch.timestamp)}
+                      {endedAt &&
+                      Date.parse(punch.correctedAt ?? punch.timestamp) >
+                        Date.parse(endedAt)
+                        ? " after end"
+                        : ""}
+                    </td>
                     <td>
                       {punch.deviceId === "paper" ? "Paper" : punch.deviceId.slice(0, 8)}
                     </td>
                     <td>
                       {punch.voided ? null : (
-                        <button
-                          type="button"
-                          className="btn small"
-                          onClick={() => void voidOne(punch)}
-                        >
-                          Void
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => {
+                              setEditId(punch.uuid);
+                              setEditNumber(String(punch.riderNumber));
+                              setEditCheck(punch.checkId);
+                              setEditWhen(
+                                toLocalInput(
+                                  new Date(punch.correctedAt ?? punch.timestamp),
+                                ),
+                              );
+                              setEditReason("");
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => void voidOne(punch)}
+                          >
+                            Remove
+                          </button>
+                        </>
                       )}
                     </td>
                   </tr>
@@ -408,8 +497,113 @@ export function Scoring() {
           </table>
         </div>
       </section>
+      {editId ? (
+        <div className="dialog" role="dialog" aria-label="Edit punch">
+          <div className="card">
+            <h2>Edit punch</h2>
+            <Field label="Number">
+              <input
+                value={editNumber}
+                onChange={(event) => setEditNumber(event.target.value)}
+              />
+            </Field>
+            <Field label="Station">
+              <select
+                value={editCheck}
+                onChange={(event) => setEditCheck(event.target.value)}
+              >
+                {race.checks.map((check) => (
+                  <option key={check.id} value={check.id}>
+                    {check.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Time">
+              <input
+                type="datetime-local"
+                step={1}
+                value={editWhen}
+                onChange={(event) => setEditWhen(event.target.value)}
+              />
+            </Field>
+            <Field label="Reason">
+              <input
+                value={editReason}
+                onChange={(event) => setEditReason(event.target.value)}
+              />
+            </Field>
+            <button type="button" className="btn primary" onClick={() => void saveEdit()}>
+              Save edit
+            </button>
+            <button type="button" className="btn" onClick={() => setEditId(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
+
+  async function saveEdit() {
+    const punch = punches.find((entry) => entry.uuid === editId);
+    if (!punch) return;
+    const reason = editReason.trim();
+    if (reason.length < 3) {
+      setError("Enter a short reason for this edit.");
+      return;
+    }
+    const riderNumber = Number(editNumber);
+    if (!Number.isInteger(riderNumber) || riderNumber < 1) {
+      setError("Enter the rider number.");
+      return;
+    }
+    const timestamp = fromLocalInput(editWhen);
+    const replacement = punchSchema.parse({
+      ...punch,
+      uuid: crypto.randomUUID(),
+      riderNumber,
+      checkId: editCheck || punch.checkId,
+      timestamp,
+      correctedAt: timestamp,
+      createdAt: new Date().toISOString(),
+      voided: false,
+      deviceId: "laptop",
+    });
+    setError(null);
+    try {
+      await sync.voidPunch(punch.uuid);
+      await sync.addPaperPunch(replacement);
+      await hub.change(reason, (current, audit) => ({
+        ...current,
+        changelog: [
+          ...current.changelog,
+          createChangelogEntry({
+            id: audit.entryId,
+            who: audit.who,
+            when: audit.when,
+            why: reason,
+            entity: { type: "punch", id: punch.uuid },
+            action: "change",
+            before: {
+              riderNumber: punch.riderNumber,
+              checkId: punch.checkId,
+              timestamp: punch.timestamp,
+            },
+            after: {
+              riderNumber,
+              checkId: replacement.checkId,
+              timestamp,
+              replacement: replacement.uuid,
+            },
+          }),
+        ],
+      }));
+      setEditId(null);
+    } catch (caught) {
+      setError(messageOf(caught));
+    }
+  }
 
   async function voidOne(punch: Punch) {
     setError(null);
@@ -461,6 +655,17 @@ function lapSummary(row: ResultRow): string {
   return [...laps.entries()]
     .map(([lap, parts]) => `Lap ${lap}: ${parts.join(", ")}`)
     .join(" · ");
+}
+
+function formatClockDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const clock = `${minutes}:${String(seconds).padStart(2, "0")}`;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : clock;
 }
 
 function formatSeconds(seconds: number | null): string {

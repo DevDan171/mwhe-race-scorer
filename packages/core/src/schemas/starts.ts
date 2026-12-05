@@ -35,6 +35,7 @@ export const rowStartSchema = z.strictObject({
   raceId: z.string().min(1).optional(),
   row: z.number().int().positive(),
   timestamp: isoTimestampSchema,
+  correctedAt: isoTimestampSchema.optional(),
   createdAt: isoTimestampSchema,
   voided: z.boolean(),
   deviceId: z.string().min(1),
@@ -55,11 +56,14 @@ export const riderStartSchema = z.strictObject({
   raceId: z.string().min(1).optional(),
   riderNumber: riderNumberSchema,
   timestamp: isoTimestampSchema,
+  correctedAt: isoTimestampSchema.optional(),
   createdAt: isoTimestampSchema,
   voided: z.boolean(),
   deviceId: z.string().min(1),
   clockOffsetMs: z.number().int().optional(),
   unknownNumber: z.boolean().optional(),
+  /** Row the late starter joined. Null when the class has no row. */
+  assignedRow: z.number().int().positive().nullable().optional(),
 });
 
 export type RiderStart = z.infer<typeof riderStartSchema>;

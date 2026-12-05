@@ -55,6 +55,7 @@ describe("sync sqlite", () => {
       pairingCode: null,
       pairingCodeExpiresAt: null,
       discoveryRaces: [],
+      raceEndedAt: null,
     });
     const reopened = createSyncStore(
       await createSqlJsExecutor({ bytes: db.exportBytes() }),

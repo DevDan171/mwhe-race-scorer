@@ -69,19 +69,36 @@ export function StartBoard({
         ))
       )}
       <h2>Sent</h2>
-      {sentRows.length === 0 ? (
+      {sentRows.length === 0 && state.riderStarts.every((entry) => entry.voided) ? (
         <p className="muted">No rows sent yet.</p>
       ) : (
-        sentRows.map((entry) => (
-          <p key={entry.uuid} className="queue-row">
-            Row {entry.row} · {clock(entry.timestamp)}
-            {entry.uuid === lastSent?.uuid ? (
-              <button type="button" className="text" disabled={disabled} onClick={onUndo}>
-                Undo
-              </button>
-            ) : null}
-          </p>
-        ))
+        <>
+          {state.riderStarts
+            .filter((entry) => !entry.voided)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .map((entry) => (
+              <p key={entry.uuid} className="queue-row">
+                #{entry.riderNumber} added to{" "}
+                {entry.assignedRow == null ? "the next slot" : `Row ${entry.assignedRow}`}
+                , started {clock(entry.timestamp)}
+              </p>
+            ))}
+          {sentRows.map((entry) => (
+            <p key={entry.uuid} className="queue-row">
+              Row {entry.row} · {clock(entry.timestamp)}
+              {entry.uuid === lastSent?.uuid ? (
+                <button
+                  type="button"
+                  className="text"
+                  disabled={disabled}
+                  onClick={onUndo}
+                >
+                  Undo
+                </button>
+              ) : null}
+            </p>
+          ))}
+        </>
       )}
       <button
         type="button"

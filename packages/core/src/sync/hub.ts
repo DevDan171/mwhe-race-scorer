@@ -80,6 +80,8 @@ export const discoveryRaceSchema = z.strictObject({
   stations: z.array(discoveryStationSchema),
   /** Current start-row plan. Refreshed when race setup changes. */
   startRows: z.array(startRowBriefSchema).optional(),
+  rowGapSeconds: z.number().int().nonnegative().optional(),
+  timeLimitMinutes: z.number().int().positive().nullable().optional(),
 });
 
 export type DiscoveryRace = z.infer<typeof discoveryRaceSchema>;
@@ -139,6 +141,7 @@ export const syncHubSchema = z.strictObject({
     .default(null),
   pairingCodeExpiresAt: isoTimestampSchema.nullable().default(null),
   discoveryRaces: z.array(discoveryRaceSchema).default([]),
+  raceEndedAt: isoTimestampSchema.nullable().default(null),
 });
 
 export type SyncHub = z.infer<typeof syncHubSchema>;
@@ -160,6 +163,7 @@ export const storedSyncStateSchema = z.strictObject({
     .default(null),
   pairingCodeExpiresAt: isoTimestampSchema.nullable().default(null),
   discoveryRaces: z.array(discoveryRaceSchema).default([]),
+  raceEndedAt: isoTimestampSchema.nullable().default(null),
 });
 
 export type StoredSyncState = z.infer<typeof storedSyncStateSchema>;
@@ -211,6 +215,7 @@ export function storedFromHub(hub: SyncHub): StoredSyncState {
     pairingCode: hub.pairingCode,
     pairingCodeExpiresAt: hub.pairingCodeExpiresAt,
     discoveryRaces: hub.discoveryRaces,
+    raceEndedAt: hub.raceEndedAt,
   });
 }
 
@@ -409,6 +414,35 @@ export function setDiscoveryRaces(
   races: readonly DiscoveryRace[],
 ): SyncHub {
   return { ...hub, discoveryRaces: races.map((race) => discoveryRaceSchema.parse(race)) };
+}
+
+export function endRace(hub: SyncHub, endedAt: string): SyncHub {
+  return { ...hub, raceEndedAt: isoTimestampSchema.parse(endedAt) };
+}
+
+export function reopenRace(hub: SyncHub): SyncHub {
+  return { ...hub, raceEndedAt: null };
+}
+
+/** Voids the original and stores the replacement. A later copy of the original stays voided. */
+export function replacePunch(hub: SyncHub, uuid: string, next: Punch): SyncHub {
+  const voided = voidPunch(hub, uuid);
+  const merged = mergePunches(voided.punches, [next]);
+  return { ...voided, punches: merged.punches };
+}
+
+function raceClockFields(hub: SyncHub, raceId: string) {
+  const race = hub.discoveryRaces.find((entry) => entry.raceId === raceId);
+  const taps = (hub.rowStarts ?? []).filter((start) => !start.voided);
+  const earliest = [...taps].sort((a, b) =>
+    (a.correctedAt ?? a.timestamp).localeCompare(b.correctedAt ?? b.timestamp),
+  )[0];
+  return {
+    raceEndedAt: hub.raceEndedAt,
+    raceStartedAt: earliest ? (earliest.correctedAt ?? earliest.timestamp) : null,
+    timeLimitMinutes: race?.timeLimitMinutes ?? null,
+    rowGapSeconds: race?.rowGapSeconds,
+  };
 }
 
 export function setPairingCode(hub: SyncHub, code: string, expiresAt: string): SyncHub {
@@ -739,6 +773,7 @@ export function applyHello(
     clockOffsetWarnMs: hub.settings.clockOffsetWarnMs,
     adminPinHash: hub.settings.adminPinHash,
     startRows: startRowsForDiscovery(hub, station.raceId, station.role),
+    ...raceClockFields(hub, station.raceId),
   });
   const refreshed = stationRecordSchema.parse({
     ...next,
@@ -775,6 +810,8 @@ export function applyPunchPush(
   if (identityError) return badRequest(hub, identityError);
 
   const merged = mergePunches(hub.punches, message.punches);
+  const beforeRows = new Set((hub.rowStarts ?? []).map((start) => start.uuid));
+  const beforeRiders = new Set((hub.riderStarts ?? []).map((start) => start.uuid));
   const rowStarts = dedupeRowStarts([
     ...(hub.rowStarts ?? []),
     ...(message.rowStarts ?? []),
@@ -783,6 +820,9 @@ export function applyPunchPush(
     ...(hub.riderStarts ?? []),
     ...(message.riderStarts ?? []),
   ]);
+  const acceptedStarts =
+    rowStarts.filter((start) => !beforeRows.has(start.uuid)).length +
+    riderStarts.filter((start) => !beforeRiders.has(start.uuid)).length;
   const appVersion = message.appVersion ?? station.appVersion;
   const allowed = appVersion
     ? versionsMatch(hub.hubVersion, appVersion)
@@ -796,7 +836,9 @@ export function applyPunchPush(
     deviceId: message.deviceId,
     appVersion,
     batteryPercent: message.batteryPercent ?? station.batteryPercent,
-    clockOffsetMs: message.deviceNow !== undefined ? offset : station.clockOffsetMs,
+    clockOffsetMs:
+      message.measuredOffsetMs ??
+      (message.deviceNow !== undefined ? offset : station.clockOffsetMs),
     lastSyncAt: laptopNow,
     goLiveAllowed: allowed,
     rosterVersion: message.rosterVersion ?? station.rosterVersion,
@@ -819,6 +861,8 @@ export function applyPunchPush(
     clockOffsetWarnMs: hub.settings.clockOffsetWarnMs,
     adminPinHash: hub.settings.adminPinHash,
     startRows: startRowsForDiscovery(hub, station.raceId, station.role),
+    acceptedStarts,
+    ...raceClockFields(hub, station.raceId),
   });
   const refreshed = stationRecordSchema.parse({
     ...next,

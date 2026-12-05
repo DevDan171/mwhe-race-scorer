@@ -130,6 +130,8 @@ export {
 } from "./sync/defaults.js";
 export {
   clockOffsetMs,
+  correctPhoneTime,
+  roundTripOffsetMs,
   clockOffsetWarning,
   findDoubleTap,
   formatClockOffset,
@@ -166,6 +168,8 @@ export {
   approvePairRequest,
   clearPracticePunches,
   denyPairRequest,
+  endRace,
+  reopenRace,
   forgetStation,
   handleSyncRequest,
   hubFromStored,
@@ -346,7 +350,13 @@ export {
   stationUpdateManifestSchema,
   type StationUpdateManifest,
 } from "./updates/station-update.js";
-export { raceEndWarning, multiLapCount } from "./scoring/end-mode.js";
+export {
+  raceEndWarning,
+  multiLapCount,
+  requiredScoringPasses,
+} from "./scoring/end-mode.js";
+export { discoveryFromPackage } from "./sync/discovery.js";
+export { placeLateStarter, placeLateStarters } from "./scoring/late-starter.js";
 export { assignLapPasses, type AssignedPass } from "./scoring/laps.js";
 export {
   dedupeRiderStarts,

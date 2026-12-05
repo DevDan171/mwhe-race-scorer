@@ -37,6 +37,8 @@ export interface SyncClient {
   approvePair(requestId: string): Promise<SyncView>;
   denyPair(requestId: string): Promise<SyncView>;
   clearPractice(): Promise<SyncView>;
+  endRace(endedAt: string): Promise<SyncView>;
+  reopenRace(): Promise<SyncView>;
 }
 
 export function wrapHost(host: SyncHost): SyncClient {
@@ -63,6 +65,8 @@ export function wrapHost(host: SyncHost): SyncClient {
     approvePair: async (requestId) => host.approvePair(requestId),
     denyPair: async (requestId) => host.denyPair(requestId),
     clearPractice: async () => host.clearPractice(),
+    endRace: async (endedAt) => host.endRace(endedAt),
+    reopenRace: async () => host.reopenRace(),
   };
 }
 
@@ -91,6 +95,8 @@ export function createHttpSyncClient(): SyncClient {
     approvePair: (requestId) => post("/__mwhe/pair-approve", { requestId }),
     denyPair: (requestId) => post("/__mwhe/pair-deny", { requestId }),
     clearPractice: () => post("/__mwhe/clear-practice", {}),
+    endRace: (endedAt) => post("/__mwhe/end-race", { endedAt }),
+    reopenRace: () => post("/__mwhe/reopen-race", {}),
   };
 }
 
@@ -120,6 +126,8 @@ export async function createTauriSyncClient(): Promise<SyncClient> {
     approvePair: (requestId) => invoke("sync_approve_pair", { requestId }),
     denyPair: (requestId) => invoke("sync_deny_pair", { requestId }),
     clearPractice: () => invoke("sync_clear_practice"),
+    endRace: (endedAt) => invoke("sync_end_race", { endedAt }),
+    reopenRace: () => invoke("sync_reopen_race"),
   };
 }
 

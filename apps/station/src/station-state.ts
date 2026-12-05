@@ -9,6 +9,8 @@ import {
   encodeStartQr,
   findDoubleTap,
   isUnknownRiderNumber,
+  correctPhoneTime,
+  placeLateStarter,
   phoneRosterSchema,
   punchSchema,
   QR_CHUNK_MAX_CHARS,
@@ -60,6 +62,10 @@ export const stationSetupSchema = z.strictObject({
     .nullable()
     .default(null),
   startRows: z.array(startRowBriefSchema).default([]),
+  rowGapSeconds: z.number().int().nonnegative().default(60),
+  raceStartedAt: z.string().nullable().default(null),
+  raceEndedAt: z.string().nullable().default(null),
+  timeLimitMinutes: z.number().int().positive().nullable().default(null),
 });
 
 export type StationSetup = z.infer<typeof stationSetupSchema>;
@@ -367,6 +373,7 @@ export function decidePunch(
     createdAt: now,
     voided: false,
     clockOffsetMs: state.setup.clockOffsetMs,
+    correctedAt: correctPhoneTime(now, state.setup.clockOffsetMs),
     ...(unknown ? { unknownNumber: true } : {}),
     ...(state.settings.practiceMode ? { practice: true } : {}),
   });
@@ -379,8 +386,8 @@ export function decidePunch(
 }
 
 export type StartDecision =
-  | { ok: true; state: StationState; label: string }
-  | { ok: false; reason: "not_live" | "bad_number" | "unknown_row" }
+  | { ok: true; state: StationState; label: string; detail?: string }
+  | { ok: false; reason: "not_live" | "bad_number" | "unknown_row" | "not_on_roster" }
   | { ok: false; reason: "already"; previousAt: string; label: string };
 
 export function recordRowGo(
@@ -416,6 +423,7 @@ export function recordRowGo(
     voided: false,
     deviceId: state.deviceId,
     clockOffsetMs: state.setup.clockOffsetMs,
+    correctedAt: correctPhoneTime(now, state.setup.clockOffsetMs),
     source: "station",
   });
   return {
@@ -452,25 +460,41 @@ export function recordRiderStart(
     };
   }
   const rosterReady = state.roster !== null && state.roster.version > 0;
-  const numbers = state.roster?.riders.map((rider) => rider.number) ?? [];
-  const unknown = rosterReady && isUnknownRiderNumber(numbers, riderNumber);
+  const rider = state.roster?.riders.find((entry) => entry.number === riderNumber);
+  if (rosterReady && !rider) return { ok: false, reason: "not_on_roster" };
+  const earlier = state.riderStarts.filter(
+    (entry) => !entry.voided && entry.assignedRow == null && entry.createdAt <= now,
+  ).length;
+  const slot = placeLateStarter({
+    riderClass: rider?.class ?? null,
+    rows: state.setup.startRows,
+    rowStarts: state.rowStarts,
+    rowGapSeconds: state.setup.rowGapSeconds,
+    noRowAlreadySlotted: earlier,
+  });
+  const startedAt = slot.startedAt ?? now;
   const start = riderStartSchema.parse({
     schemaVersion: 1,
     uuid: crypto.randomUUID(),
     eventId: state.setup.eventId,
     raceId: state.setup.raceId,
     riderNumber,
-    timestamp: now,
+    timestamp: startedAt,
+    correctedAt: correctPhoneTime(startedAt, state.setup.clockOffsetMs),
     createdAt: now,
     voided: false,
     deviceId: state.deviceId,
     clockOffsetMs: state.setup.clockOffsetMs,
-    ...(unknown ? { unknownNumber: true } : {}),
+    assignedRow: slot.rowNumber,
   });
+  const who = rider ? `${rider.name} (${rider.class})` : `#${riderNumber}`;
+  const when = slot.startedAt
+    ? new Date(slot.startedAt).toLocaleTimeString()
+    : "when that row starts";
   return {
     ok: true,
-    unknown,
     label: `#${riderNumber}`,
+    detail: `#${riderNumber} ${who} added to ${slot.label}, started ${when}`,
     state: { ...state, riderStarts: [...state.riderStarts, start] },
   };
 }
@@ -555,6 +579,10 @@ export function applyHelloAck(state: StationState, ack: StationHelloAck): Statio
       hubVersion: ack.hubVersion,
       adminPinHash: ack.adminPinHash ?? state.setup.adminPinHash,
       startRows: mergeStartRows(state.setup.startRows, ack.startRows),
+      rowGapSeconds: ack.rowGapSeconds ?? state.setup.rowGapSeconds,
+      raceStartedAt: ack.raceStartedAt ?? state.setup.raceStartedAt,
+      raceEndedAt: ack.raceEndedAt ?? state.setup.raceEndedAt,
+      timeLimitMinutes: ack.timeLimitMinutes ?? state.setup.timeLimitMinutes,
     },
   });
 }
@@ -591,6 +619,11 @@ export function applySyncResult(state: StationState, result: SyncResult): Statio
       hubVersion: result.hubVersion,
       adminPinHash: result.adminPinHash ?? withRoster.setup?.adminPinHash ?? null,
       startRows: mergeStartRows(withRoster.setup?.startRows ?? [], result.startRows),
+      rowGapSeconds: result.rowGapSeconds ?? withRoster.setup?.rowGapSeconds ?? 60,
+      raceStartedAt: result.raceStartedAt ?? withRoster.setup?.raceStartedAt ?? null,
+      raceEndedAt: result.raceEndedAt ?? withRoster.setup?.raceEndedAt ?? null,
+      timeLimitMinutes:
+        result.timeLimitMinutes ?? withRoster.setup?.timeLimitMinutes ?? null,
     },
   });
 }

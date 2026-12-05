@@ -364,7 +364,7 @@ describe("scoreRace", () => {
     });
   });
 
-  it("flags an unknown number, ranks them overall, and gives them no class position", () => {
+  it("flags an unknown number and does not give it a place", () => {
     const result = scoreRace(
       makeScoreInput({
         riders: [alex],
@@ -382,11 +382,11 @@ describe("scoreRace", () => {
       unknown: true,
       checks: 1,
       totalTimeSeconds: 50,
-      positionOverall: 1,
+      positionOverall: null,
       positionInClass: null,
       status: "finished",
     });
-    expect(row(result.payload.rows, 1).positionOverall).toBe(2);
+    expect(row(result.payload.rows, 1).positionOverall).toBe(1);
     expect(result.warnings).toContainEqual({
       code: "unknown_check",
       riderNumber: 999,

@@ -9,6 +9,8 @@ import {
   dedupeRiderStarts,
   dedupeRowStarts,
   emptySyncHub,
+  endRace as endRaceOnHub,
+  reopenRace as reopenRaceOnHub,
   encodeRosterQr,
   forgetStation,
   handleSyncRequest,
@@ -61,6 +63,7 @@ export interface SyncView {
   pairingCode: string | null;
   pairingCodeExpiresAt: string | null;
   discoveryRaces: DiscoveryRace[];
+  raceEndedAt: string | null;
 }
 
 export interface SeedInput {
@@ -94,6 +97,8 @@ export interface SyncHost {
   approvePair(requestId: string): SyncView;
   denyPair(requestId: string): SyncView;
   clearPractice(): SyncView;
+  endRace(endedAt: string): SyncView;
+  reopenRace(): SyncView;
   setStationUpdate(manifest: StationUpdateManifest, apk: Uint8Array): void;
   addPaperPunch(punch: Punch): SyncView;
   voidPunch(uuid: string): SyncView;
@@ -129,6 +134,7 @@ export function createSyncHost(
       pairingCode: hub.pairingCode,
       pairingCodeExpiresAt: hub.pairingCodeExpiresAt,
       discoveryRaces: hub.discoveryRaces,
+      raceEndedAt: hub.raceEndedAt,
     };
   }
 
@@ -262,6 +268,14 @@ export function createSyncHost(
       hub = clearPracticePunches(hub);
       return view();
     },
+    endRace(endedAt) {
+      hub = endRaceOnHub(hub, endedAt);
+      return view();
+    },
+    reopenRace() {
+      hub = reopenRaceOnHub(hub);
+      return view();
+    },
     setStationUpdate(manifest, apk) {
       const parsed = parseStationUpdateManifest(manifest);
       if (parsed.debug)
@@ -325,5 +339,6 @@ export function storedOf(view: SyncView): StoredSyncState {
     pairingCode: view.pairingCode,
     pairingCodeExpiresAt: view.pairingCodeExpiresAt,
     discoveryRaces: view.discoveryRaces,
+    raceEndedAt: view.raceEndedAt,
   });
 }

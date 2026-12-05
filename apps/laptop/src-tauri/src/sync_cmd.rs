@@ -203,6 +203,22 @@ pub async fn sync_set_station_apk(
 }
 
 #[tauri::command]
+pub async fn sync_end_race(state: State<'_, SyncApp>, endedAt: String) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    hub.end_race(&endedAt);
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
+pub async fn sync_reopen_race(state: State<'_, SyncApp>) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    hub.reopen_race();
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
 pub async fn sync_set_discovery(state: State<'_, SyncApp>, races: Value) -> Result<Snapshot, String> {
     let running = running(&state)?;
     let mut hub = running.hub.write().await;

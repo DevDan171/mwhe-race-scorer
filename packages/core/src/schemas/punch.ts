@@ -16,6 +16,8 @@ export const punchSchema = z.strictObject({
   deviceId: z.string().min(1),
   riderNumber: riderNumberSchema,
   timestamp: isoTimestampSchema,
+  /** Laptop-clock time. Scoring uses this when the phone stored an offset. */
+  correctedAt: isoTimestampSchema.optional(),
   createdAt: isoTimestampSchema,
   voided: z.boolean(),
   /**
