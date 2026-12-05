@@ -124,7 +124,7 @@
             "id": "row-youth",
             "order": 1,
             "label": "Youth row",
-            "classes": ["65/85", "50cc"]
+            "classes": ["65cc", "85cc", "50cc"]
           }
         ],
         "rowGapSeconds": 0,
@@ -139,11 +139,14 @@
       "+40A",
       "+40B",
       "+40C",
+      "+50",
+      "+60",
       "Womens",
       "Womens Pro",
       "Electric Sportsman",
       "Electric Pro",
-      "65/85",
+      "65cc",
+      "85cc",
       "50cc"
     ],
     "riders": [
@@ -223,7 +226,7 @@
         "seriesId": "s-liam",
         "name": "Liam Ortega",
         "number": 305,
-        "class": "65/85"
+        "class": "65cc"
       }
     ],
     "registrations": [

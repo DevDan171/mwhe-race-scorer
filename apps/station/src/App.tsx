@@ -2,8 +2,6 @@ import {
   adminPinOk,
   clockOffsetWarning,
   formatClockOffset,
-  readRosterFrames,
-  stationPairingSchema,
   type DiscoveryRace,
   type StationPairing,
   type StationUpdateManifest,
@@ -11,8 +9,6 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { setStationAwake } from "./keep-awake";
-import { QrCamera } from "./qr-camera";
-import { QrImage } from "./qr-image";
 import {
   askToPair,
   listenForHubs,
@@ -31,12 +27,9 @@ import {
   clearSetup,
   decidePunch,
   endLive,
-  exportPunchQr,
-  exportStartQr,
   fullResetStation,
   goLive,
   goLiveBlock,
-  importRosterQr,
   archiveStation,
   loadStation,
   lockSetup,
@@ -61,7 +54,6 @@ import { syncWithHub } from "./sync";
 import { APP_VERSION } from "./version";
 
 type Panel = "punch" | "roster" | "sync";
-type CameraMode = "pair" | "roster" | null;
 
 export function App() {
   const storageRef = useRef<KvStorage | null>(null);
@@ -76,10 +68,8 @@ export function App() {
   const [flash, setFlash] = useState<string | null>(null);
   const [doubleTap, setDoubleTap] = useState<string | null>(null);
   const [undoOpen, setUndoOpen] = useState(false);
-  const [camera, setCamera] = useState<CameraMode>(null);
-  const [paste, setPaste] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [qrIndex, setQrIndex] = useState(0);
   const [updateOffer, setUpdateOffer] = useState<StationUpdateManifest | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [debugBuild, setDebugBuild] = useState(false);
@@ -87,7 +77,6 @@ export function App() {
   const [resetOpen, setResetOpen] = useState(false);
   const [resetWord, setResetWord] = useState("");
   const [eraseWord, setEraseWord] = useState("");
-  const [codesShown, setCodesShown] = useState(false);
   const [fullReady, setFullReady] = useState(false);
   const [leaveLiveOpen, setLeaveLiveOpen] = useState(false);
   const [navAsk, setNavAsk] = useState(false);
@@ -142,12 +131,12 @@ export function App() {
         setFinder(pairCode ? "code" : "list");
         return;
       }
-      if (finder) {
-        setFinder(null);
+      if (menuOpen) {
+        setMenuOpen(false);
         return;
       }
-      if (camera) {
-        setCamera(null);
+      if (finder) {
+        setFinder(null);
         return;
       }
       if (panel !== "punch") setPanel("punch");
@@ -157,9 +146,9 @@ export function App() {
   function goHome() {
     askIfRecording(() => {
       closeReset();
+      setMenuOpen(false);
       setPendingPair(null);
       setFinder(null);
-      setCamera(null);
       setPanel("punch");
     });
   }
@@ -407,17 +396,6 @@ export function App() {
     }
   }
 
-  async function applyPairing(text: string) {
-    const parsed = stationPairingSchema.safeParse(JSON.parse(text));
-    if (!parsed.success) throw new Error("That is not a station code from the laptop.");
-    if (stateRef.current?.setup) {
-      throw new Error("Reset this phone before pairing it again.");
-    }
-    setPendingPair(parsed.data);
-    setCamera(null);
-    setPaste("");
-  }
-
   async function chooseHub(address: string, port: number) {
     const url = `http://${address}:${port}`;
     setHubAddress(url);
@@ -492,16 +470,18 @@ export function App() {
     const current = stateRef.current;
     const storage = storageRef.current;
     if (!current || !storage) return;
-    if (!resetAllowed(current, codesShown)) {
-      setError("Sync or show punch codes before resetting this phone.");
+    if (!resetAllowed(current)) {
+      setError(
+        "Sync before resetting this phone. Times that have not reached the laptop stay here.",
+      );
       return;
     }
     await archiveStation(storage, current);
-    await commit((latest) => resetStation(latest, codesShown));
+    await commit((latest) => resetStation(latest));
     setResetOpen(false);
+    setMenuOpen(false);
     setResetWord("");
     setEraseWord("");
-    setCodesShown(false);
     setFullReady(false);
     setNotice(
       "This phone can pair again. The old times stay in an archive on this phone.",
@@ -513,9 +493,8 @@ export function App() {
     const storage = storageRef.current;
     if (!current || !storage) return;
     await archiveStation(storage, current);
-    setCodesShown(true);
     setFullReady(true);
-    setNotice("Archive saved on this phone. The punch codes are below.");
+    setNotice("Archive saved on this phone.");
   }
 
   async function erasePhone() {
@@ -526,18 +505,19 @@ export function App() {
     await archiveStation(storage, current);
     await commit((latest) => fullResetStation(latest, true));
     setResetOpen(false);
+    setMenuOpen(false);
     setResetWord("");
     setEraseWord("");
-    setCodesShown(false);
     setFullReady(false);
     setLeaveLiveOpen(false);
     setNotice(
-      "This phone is clear. Scan a code for any station, race, or laptop. The archive stays on this phone.",
+      "This phone is clear. Find a laptop or enter its code. The archive stays on this phone.",
     );
   }
 
   function closeReset() {
     setResetOpen(false);
+    setMenuOpen(false);
     setResetWord("");
     setEraseWord("");
     setFullReady(false);
@@ -546,15 +526,8 @@ export function App() {
   async function leaveRecording() {
     await commit((current) => endLive(current));
     setLeaveLiveOpen(false);
-    setResetOpen(true);
-    setNotice("Recording is paused. Reset this phone, then scan a new code.");
-  }
-
-  async function applyRoster(text: string) {
-    await commit((current) => importRosterQr(current, readRosterFrames(text)));
-    setCamera(null);
-    setPaste("");
-    setNotice("Roster updated.");
+    setMenuOpen(true);
+    setNotice("Recording is paused. Reset this phone, then pair again.");
   }
 
   async function syncNow() {
@@ -592,6 +565,17 @@ export function App() {
       <main className="app">
         <h1>Punches could not be opened</h1>
         <p className="banner bad">{bootError}</p>
+        <nav className="bottom-nav" aria-label="Phone">
+          <button type="button" onClick={goBack}>
+            Back
+          </button>
+          <button type="button" onClick={goHome}>
+            Home
+          </button>
+          <button type="button" aria-label="Menu" disabled>
+            ☰
+          </button>
+        </nav>
       </main>
     );
   }
@@ -600,6 +584,17 @@ export function App() {
     return (
       <main className="app">
         <h1>Opening punches…</h1>
+        <nav className="bottom-nav" aria-label="Phone">
+          <button type="button" onClick={goBack}>
+            Back
+          </button>
+          <button type="button" onClick={goHome}>
+            Home
+          </button>
+          <button type="button" aria-label="Menu" disabled>
+            ☰
+          </button>
+        </nav>
       </main>
     );
   }
@@ -608,25 +603,11 @@ export function App() {
   const offsetWarn = state.setup
     ? clockOffsetWarning(state.setup.clockOffsetMs, state.setup.clockOffsetWarnMs)
     : null;
-  const frames =
-    state.setup && panel === "sync"
-      ? state.setup.role === "start"
-        ? exportStartQr(state, state.lastSyncAt ?? new Date().toISOString())
-        : exportPunchQr(state, state.lastSyncAt ?? new Date().toISOString())
-      : [];
-  const frame = frames[Math.min(qrIndex, Math.max(frames.length - 1, 0))] ?? null;
 
   return (
     <main className="app">
       <header className="top">
-        <button type="button" className="text" onClick={goBack}>
-          Back
-        </button>
         <p className="eyebrow">{state.setup ? state.setup.checkName : "MWHE Station"}</p>
-        <button type="button" className="text" onClick={goHome}>
-          Home
-        </button>
-        <p className="eyebrow">v{APP_VERSION}</p>
       </header>
       {error ? <p className="banner bad">{error}</p> : null}
       {offsetWarn ? <p className="banner warn">{offsetWarn}</p> : null}
@@ -634,9 +615,9 @@ export function App() {
         <section className="stack">
           <p className="banner bad">
             The laptop forgot this phone. Punches on this phone were not deleted. Reset
-            it, then scan a new code.
+            it, then find the laptop or enter its code.
           </p>
-          <button type="button" className="wide" onClick={() => setResetOpen(true)}>
+          <button type="button" className="wide" onClick={() => setMenuOpen(true)}>
             Reset and pair again
           </button>
         </section>
@@ -693,45 +674,54 @@ export function App() {
         </section>
       ) : null}
 
-      {resetOpen ? (
-        <>
-          <ResetScreen
-            state={state}
-            word={resetWord}
-            eraseWord={eraseWord}
-            codesShown={codesShown}
-            fullReady={fullReady}
-            busy={busy}
-            onWord={setResetWord}
-            onEraseWord={setEraseWord}
-            onSync={() => void syncNow()}
-            onShowCodes={() => setCodesShown(true)}
-            onReset={() => void resetPhone()}
-            onPrepareFullReset={() => void prepareFullReset()}
-            onFullReset={() => void erasePhone()}
-            onClose={closeReset}
-            pin={adminPin}
-            pinOk={pinOk}
-            onPin={setAdminPin}
-            onBeep={(value) => {
-              void commit((current) => setBeepOnSave(current, value));
-            }}
-          />
-          {codesShown && state.setup ? (
-            <section className="stack">
-              <h2>Punch codes for the laptop</h2>
-              {(state.setup.role === "start"
-                ? exportStartQr(state, new Date().toISOString())
-                : exportPunchQr(state, new Date().toISOString())
-              ).map((text) => (
-                <QrImage key={text} text={text} />
-              ))}
-            </section>
-          ) : null}
-        </>
+      {menuOpen ? (
+        <div className="sheet" role="dialog" aria-label="Station menu">
+          <h2>Station</h2>
+          <p>
+            {state.setup
+              ? `${state.setup.checkName} · ${state.setup.raceName}`
+              : "Not paired yet"}
+          </p>
+          <p>Version {APP_VERSION}</p>
+          <p>
+            {unsyncedCount(state) === 0
+              ? "Everything saved here is on the laptop."
+              : `${unsyncedCount(state)} not on the laptop yet.`}
+          </p>
+          <p>Laptop {state.setup?.hubUrl ?? "not paired"}</p>
+          {state.setup ? (
+            <ResetScreen
+              state={state}
+              word={resetWord}
+              eraseWord={eraseWord}
+              fullReady={fullReady}
+              busy={busy}
+              onWord={setResetWord}
+              onEraseWord={setEraseWord}
+              onSync={() => void syncNow()}
+              onReset={() => void resetPhone()}
+              onPrepareFullReset={() => void prepareFullReset()}
+              onFullReset={() => void erasePhone()}
+              onClose={closeReset}
+              pin={adminPin}
+              pinOk={pinOk}
+              onPin={setAdminPin}
+              onBeep={(value) => {
+                void commit((current) => setBeepOnSave(current, value));
+              }}
+              onPractice={() => {
+                void commit((current) =>
+                  setPracticeMode(current, !current.settings.practiceMode),
+                );
+              }}
+            />
+          ) : (
+            <p className="muted">Find a laptop or enter its 6-digit code to pair.</p>
+          )}
+        </div>
       ) : null}
 
-      {!resetOpen && pendingPair && !state.setup ? (
+      {pendingPair && !state.setup ? (
         <ConfirmRole
           role={pendingPair.role ?? "check"}
           checkName={pendingPair.checkName}
@@ -742,11 +732,11 @@ export function App() {
         />
       ) : null}
 
-      {!resetOpen && !pendingPair && !state.setup && finder === "list" ? (
+      {!pendingPair && !state.setup && finder === "list" ? (
         <section className="stack">
           <h1>Laptops nearby</h1>
           {foundHubs.length === 0 ? (
-            <p>No laptop answered. Enter a code, or scan the QR.</p>
+            <p>No laptop answered. Enter its address and the 6-digit code.</p>
           ) : (
             foundHubs.map((hub) => (
               <button
@@ -770,7 +760,7 @@ export function App() {
         </section>
       ) : null}
 
-      {!resetOpen && !pendingPair && !state.setup && finder === "code" ? (
+      {!pendingPair && !state.setup && finder === "code" ? (
         <section className="stack">
           <h1>Enter code</h1>
           <label className="field">
@@ -811,7 +801,7 @@ export function App() {
         </section>
       ) : null}
 
-      {!resetOpen && !pendingPair && !state.setup && finder === "pick" ? (
+      {!pendingPair && !state.setup && finder === "pick" ? (
         <section className="stack">
           <h1>Pick a station</h1>
           {races.flatMap((race) =>
@@ -838,19 +828,19 @@ export function App() {
         </section>
       ) : null}
 
-      {!resetOpen && !pendingPair && !state.setup && finder === "wait" ? (
+      {!pendingPair && !state.setup && finder === "wait" ? (
         <section className="stack">
           <h1>Waiting for the laptop</h1>
           <p>Approve this phone on the laptop. Nothing is paired until then.</p>
         </section>
       ) : null}
 
-      {!resetOpen && !pendingPair && !state.setup && !finder ? (
+      {!pendingPair && !state.setup && !finder ? (
         <section className="stack">
           <h1>Set up this check</h1>
           <p>
-            Find the laptop, enter its code, or scan the QR. Nothing locks until you
-            confirm.
+            Find the laptop on this Wi-Fi, or enter its address and the 6-digit code.
+            Nothing locks until you confirm.
           </p>
           <button
             type="button"
@@ -865,47 +855,10 @@ export function App() {
           <button type="button" className="wide alt" onClick={() => setFinder("code")}>
             Enter code
           </button>
-          {camera === "pair" ? (
-            <QrCamera
-              onCode={(text) => {
-                void applyPairing(text).catch((caught) =>
-                  setError(
-                    caught instanceof Error ? caught.message : "That code did not work.",
-                  ),
-                );
-              }}
-              onClose={() => setCamera(null)}
-            />
-          ) : (
-            <button type="button" className="wide" onClick={() => setCamera("pair")}>
-              Scan laptop code
-            </button>
-          )}
-          <label className="field">
-            Or paste the code
-            <textarea
-              value={paste}
-              onChange={(event) => setPaste(event.target.value)}
-              rows={4}
-            />
-          </label>
-          <button
-            type="button"
-            className="wide alt"
-            onClick={() => {
-              void applyPairing(paste).catch((caught) =>
-                setError(
-                  caught instanceof Error ? caught.message : "That code did not work.",
-                ),
-              );
-            }}
-          >
-            Use pasted code
-          </button>
         </section>
       ) : null}
 
-      {!resetOpen && state.setup && !state.live ? (
+      {state.setup && !state.live ? (
         <section className="stack">
           <h1>{state.setup.checkName}</h1>
           <p>
@@ -915,7 +868,7 @@ export function App() {
             Clock {formatClockOffset(state.setup.clockOffsetMs)}
             {state.setup.offsetConfirmed
               ? ""
-              : " from the QR time. Sync to measure it against the laptop."}
+              : ". Sync to measure it against the laptop."}
           </p>
           {block ? <p className="banner bad">{block}</p> : null}
           <button
@@ -981,7 +934,7 @@ export function App() {
               Start over
             </button>
           ) : null}
-          <button type="button" className="wide alt" onClick={() => setResetOpen(true)}>
+          <button type="button" className="wide alt" onClick={() => setMenuOpen(true)}>
             Reset and pair again
           </button>
           <button
@@ -1017,7 +970,7 @@ export function App() {
         </section>
       ) : null}
 
-      {!resetOpen && state.setup && state.live ? (
+      {state.setup && state.live ? (
         <>
           <p className="muted">
             {(() => {
@@ -1121,77 +1074,6 @@ export function App() {
                   ? `Last sync ${new Date(state.lastSyncAt).toLocaleTimeString()}`
                   : "This phone has not reached the laptop yet. Punches stay here."}
               </p>
-              <h2>Punch codes for the laptop</h2>
-              {frame ? <QrImage text={frame} /> : <p>No punches to show.</p>}
-              {frames.length > 1 ? (
-                <div className="tabs">
-                  <button
-                    type="button"
-                    className="tab"
-                    onClick={() => setQrIndex((index) => Math.max(0, index - 1))}
-                  >
-                    Previous
-                  </button>
-                  <p className="tab active">
-                    {Math.min(qrIndex, frames.length - 1) + 1} / {frames.length}
-                  </p>
-                  <button
-                    type="button"
-                    className="tab"
-                    onClick={() =>
-                      setQrIndex((index) => Math.min(frames.length - 1, index + 1))
-                    }
-                  >
-                    Next
-                  </button>
-                </div>
-              ) : null}
-              <h2>Roster code from the laptop</h2>
-              {camera === "roster" ? (
-                <QrCamera
-                  onCode={(text) => {
-                    void applyRoster(text).catch((caught) =>
-                      setError(
-                        caught instanceof Error
-                          ? caught.message
-                          : "That roster code did not work.",
-                      ),
-                    );
-                  }}
-                  onClose={() => setCamera(null)}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="wide alt"
-                  onClick={() => setCamera("roster")}
-                >
-                  Scan roster code
-                </button>
-              )}
-              <label className="field">
-                Or paste the roster code
-                <textarea
-                  value={paste}
-                  onChange={(event) => setPaste(event.target.value)}
-                  rows={3}
-                />
-              </label>
-              <button
-                type="button"
-                className="wide alt"
-                onClick={() => {
-                  void applyRoster(paste).catch((caught) =>
-                    setError(
-                      caught instanceof Error
-                        ? caught.message
-                        : "That roster code did not work.",
-                    ),
-                  );
-                }}
-              >
-                Apply pasted roster
-              </button>
               <DoubleTapField
                 seconds={state.settings.doubleTapWindowMs / 1000}
                 onChange={(seconds) => {
@@ -1253,6 +1135,22 @@ export function App() {
       ) : null}
 
       <p className="foot">Android 8 or newer. Times come from this phone's clock.</p>
+      <nav className="bottom-nav" aria-label="Phone">
+        <button type="button" onClick={goBack}>
+          Back
+        </button>
+        <button type="button" onClick={goHome}>
+          Home
+        </button>
+        <button
+          type="button"
+          aria-expanded={menuOpen}
+          aria-label="Menu"
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          ☰
+        </button>
+      </nav>
 
       {flash ? (
         <div className={flash.includes("Not on roster") ? "flash warn" : "flash"}>

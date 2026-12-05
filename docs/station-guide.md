@@ -15,18 +15,18 @@ The phone app is MWHE Station. The laptop app is MWHE Race Scorer. They have to 
 ## Saturday morning, at the trailer
 
 1. Turn on the travel router. Join the laptop and the phones to its Wi-Fi. Do not join a phone hotspot.
-2. On the laptop, import the event if it is not already there. Register day-of riders before you send people to the checks. A phone only learns about a new rider at its next sync, or from a roster code.
-3. Open **Stations**. The laptop listens for phones on port 8788. The screen lists the addresses, such as `http://192.168.4.20:8788`. If more than one address is listed, pick the one that belongs to the travel router before you show a code.
-4. For each phone, choose the race and the station: Start, a check, or Finish. Finish uses the last check on the course. Then **Show pairing code**. Hand the phone to that station. On the phone, **Scan laptop code**. The phone shows the role and waits for **Pair** before it locks. One code is one phone. A second phone needs its own code.
+2. On the laptop, import the event if it is not already there. Register day-of riders before you send people to the checks. A phone learns about a new rider the next time it syncs.
+3. Open **Stations**. The laptop listens for phones on port 8788. The screen lists the addresses, such as `http://192.168.4.20:8788`, and a 6-digit code. If more than one address is listed, use the one that belongs to the travel router.
+4. On the phone, **Find laptops** and pick this laptop, then pick Start, a check, or Finish. Finish is the last check on the course. The laptop asks you to **Approve** or **Deny**. Or, on the phone, **Enter code**, type the laptop address and the 6-digit code, and pick the station. A code approves that phone. The phone shows the role and waits for **Pair** before it locks.
 5. The phone shows how far its clock is from the laptop. If it says the clock is off by 2 seconds or more, fix the phone's time before **Go live**. Two seconds is the default warning. You can change it on the Stations screen. The punch is still saved either way. The laptop flags it for review.
 6. **Go live** on the phone. The screen stays on. Android shows a notification, "MWHE Station is recording", so it is less likely to close the app. Leave that notification alone.
 7. If the phone says the versions do not match, do not go live. Install the APK that matches the laptop.
 
 ## Start station and finish station
 
-A phone is locked to one job when you confirm the code: **Start**, a **Check**, or **Finish**. To change the station, the race, or the laptop, open **Reset and pair again**. While recording, **Change station** asks before it pauses and opens that screen. Type RESET after a sync or after the punch codes are on screen. If the laptop is gone, **Full reset** saves an archive, shows the codes, and then asks for ERASE. Reset keeps that archive and the same phone id. The next code can be a different station, race, or laptop. On the laptop, **Forget phone** and type FORGET. That kills the old code, keeps punches already received, and shows a new code. The forgotten phone says so and does not delete its punches.
+A phone is locked to one job when you confirm: **Start**, a **Check**, or **Finish**. To change the station, the race, or the laptop, open the menu (☰) and use **Reset**. While recording, **Back**, **Home**, and **Change station** ask before they leave. Type RESET after a sync. If punches have not reached the laptop, reset stays locked until they sync. If the laptop is gone, **Full reset** saves an archive on the phone and then asks for ERASE. Reset keeps that archive and the same phone id. Pair again with **Find laptops** or the 6-digit code. On the laptop, **Forget phone** and type FORGET. That kills the old code and keeps punches already received. The forgotten phone says so and does not delete its punches.
 
-**Start.** The laptop sends the race's start rows, in order, with the row label and the classes on that row. No rider names. The phone shows a big **Row N go** button for each row. One tap records that row's departure from the phone's clock. That time replaces the planned row clock for every rider in the row. If the same row is tapped again, the phone asks before it saves another time. **Late starter** is the keypad: type a number and press **Start**. That rider's own start overrides their row. Undo voids the last start. It is saved on the phone before the screen clears, and it syncs like a punch, including the QR codes when the phone is out of range.
+**Start.** The laptop sends the race's start rows, in order, with the row label and the classes on that row. No rider names. The phone shows a big **Row N go** button for each row. One tap records that row's departure from the phone's clock. That time replaces the planned row clock for every rider in the row. If the same row is tapped again, the phone asks before it saves another time. **Late starter** is the keypad: type a number and press **Start**. That rider's own start overrides their row. Undo voids the last start. It is saved on the phone before the screen clears, and it syncs like a punch when the phone can see the laptop again.
 
 **Finish.** The finish is the last checkpoint on the course. The phone is the same keypad as a check, with **Finish** on the button. On a lap race a rider can pass the finish once per lap. Every pass is saved. The laptop decides which ones count.
 
@@ -50,13 +50,11 @@ A debug test build says so on the setup screen and does not offer an update. Uni
 
 ## Getting punches back to the laptop
 
-When the phone can see the travel router, open **Sync** and press **Sync with the laptop**. The phone sends every punch. The laptop sends roster changes the phone does not have yet. Syncing twice does not double the punches.
+When the phone can see the travel router, open the menu (☰) and press **Sync now**, or open **Sync** and press **Sync with the laptop**. The phone sends every punch. The laptop sends roster changes the phone does not have yet. Syncing twice does not double the punches. There is no QR or paste path. Punches stay on the phone until it can reach the laptop.
 
-When the phone is out of range:
+## If the network dies
 
-1. On the phone, open **Sync**. It shows one or more punch codes. If there is more than one, they are numbered.
-2. On the laptop, **Stations**, **Scan with camera**, and scan each code. You can also paste the text under the phone's code. A missing part is kept until you scan the rest. Nothing is dropped.
-3. To send new riders out to that phone, **Roster code** on that phone's row. Ask the checker what roster version the phone shows, type it, and let the phone scan the code. Version 0 sends the whole roster. The phone adds and changes riders. It does not wipe the list.
+Punches are stored on each phone and sync when the phone is back in range. If the travel router fails, start a phone hotspot or a spare router, put the laptop and the phones on it, and use **Find laptops** again. Keep paper backup sheets at the key checks. Enter those times on the laptop under **Paper backup**.
 
 ## After the race
 

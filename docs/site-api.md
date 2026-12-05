@@ -204,23 +204,23 @@ Check the role **before** `base44.asServiceRole`. Service role skips entity rule
 
 ### `racePackage` fields
 
-| Field                          | Meaning                                                                                                                                                                |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion`                | Always `1`. Older packages that still have `timeLimitMinutes` are read as a timed race.                                                                                |
-| `event`                        | `id`, `name`, `date` (`YYYY-MM-DD`), `length`, `checks`.                                                                                                               |
-| `event.length`                 | Same length as the primary race. `{ "mode": "time", "minutes": 120 }` or `{ "mode": "laps", "laps": 2 }`. `laps: null` runs until the finish and has no time limit.    |
-| `event.checks`                 | The course of the **primary race** (lowest `order`). Each check has `id`, `order` (unique, starting at 1), and `name`.                                                 |
-| `races`                        | One or more races. Unique `id` and unique `order`.                                                                                                                     |
-| `races[].length`               | One choice, time or laps. The primary race's length **must equal** `event.length`. A time limit is counted from each row's own start.                                  |
-| `races[].rowGapSeconds`        | Whole seconds, 0 or more, between row numbers. Defaults to 0 when omitted.                                                                                             |
-| `races[].plannedStart`         | When row 1 leaves, ISO-8601 with an offset, or null. Row N leaves at this time plus the gap times (N - 1).                                                             |
-| `races[].checks`               | Lap order for that race. The primary race's list **must equal** `event.checks`, same ids, order numbers, names, and array order. Other races may use a shorter course. |
-| `races[].startRows`            | At least one row. `id`, `order`, `label`, and `classes`. `order` is the row number across the whole race. A class may be on several rows.                              |
-| `classes`                      | The official list, in this order: Pro, A, B, C, +40A, +40B, +40C, Womens, Womens Pro, Electric Sportsman, Electric Pro, 65/85, 50cc.                                   |
-| `riders`                       | Series master list. `seriesId`, `name`, `number`, `class`. Numbers are unique across the series, not per class. Series ids are unique.                                 |
-| `registrations`                | Who is already in this event. `riderNumber`, `name`, `class`, `seriesId`, `registeredAt`, `assignedRows`. Numbers are unique inside the event.                         |
-| `registrations[].registeredAt` | When they signed up, ISO-8601 with an offset, or null. The laptop lines up riders with no start row by this time. See [scoring rules](scoring-rules.md).               |
-| `registrations[].assignedRows` | `{ raceId, row }` for each race that assigned a start row. A start row is per race. Empty when none was assigned.                                                      |
+| Field                          | Meaning                                                                                                                                                                                             |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion`                | Always `1`. Older packages that still have `timeLimitMinutes` are read as a timed race.                                                                                                             |
+| `event`                        | `id`, `name`, `date` (`YYYY-MM-DD`), `length`, `checks`.                                                                                                                                            |
+| `event.length`                 | Same length as the primary race. `{ "mode": "time", "minutes": 120 }` or `{ "mode": "laps", "laps": 2 }`. `laps: null` runs until the finish and has no time limit.                                 |
+| `event.checks`                 | The course of the **primary race** (lowest `order`). Each check has `id`, `order` (unique, starting at 1), and `name`.                                                                              |
+| `races`                        | One or more races. Unique `id` and unique `order`.                                                                                                                                                  |
+| `races[].length`               | One choice, time or laps. The primary race's length **must equal** `event.length`. A time limit is counted from each row's own start.                                                               |
+| `races[].rowGapSeconds`        | Whole seconds, 0 or more, between row numbers. Defaults to 0 when omitted.                                                                                                                          |
+| `races[].plannedStart`         | When row 1 leaves, ISO-8601 with an offset, or null. Row N leaves at this time plus the gap times (N - 1).                                                                                          |
+| `races[].checks`               | Lap order for that race. The primary race's list **must equal** `event.checks`, same ids, order numbers, names, and array order. Other races may use a shorter course.                              |
+| `races[].startRows`            | At least one row. `id`, `order`, `label`, and `classes`. `order` is the row number across the whole race. A class may be on several rows.                                                           |
+| `classes`                      | The official list, in this order: Pro, A, B, C, +40A, +40B, +40C, +50, +60, Womens, Womens Pro, Electric Sportsman, Electric Pro, 65cc, 85cc, 50cc. A saved race that still says 65/85 still loads. |
+| `riders`                       | Series master list. `seriesId`, `name`, `number`, `class`. Numbers are unique across the series, not per class. Series ids are unique.                                                              |
+| `registrations`                | Who is already in this event. `riderNumber`, `name`, `class`, `seriesId`, `registeredAt`, `assignedRows`. Numbers are unique inside the event.                                                      |
+| `registrations[].registeredAt` | When they signed up, ISO-8601 with an offset, or null. The laptop lines up riders with no start row by this time. See [scoring rules](scoring-rules.md).                                            |
+| `registrations[].assignedRows` | `{ raceId, row }` for each race that assigned a start row. A start row is per race. Empty when none was assigned.                                                                                   |
 
 Include these contact fields on each series rider and on each registration, copied from the linked Rider row. ScoringRoster has none of them. When a roster rider's number and name do not match a series Rider, leave the fields off and add one warning that the rider has no emergency contact.
 

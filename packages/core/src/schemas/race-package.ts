@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { RIDER_CLASSES } from "../classes.js";
+import {
+  LEGACY_RIDER_CLASSES,
+  RIDER_CLASSES,
+  STORED_RIDER_CLASSES,
+  sameClassList,
+} from "../classes.js";
 import {
   isoTimestampSchema,
   riderNumberSchema,
@@ -8,7 +13,14 @@ import {
   uniqueField,
 } from "./common.js";
 
-export const riderClassSchema = z.enum(RIDER_CLASSES);
+/** Official classes, plus `65/85` so a race saved before 0.5.0 still parses. */
+export const riderClassSchema = z.enum(STORED_RIDER_CLASSES, {
+  error: (issue) => {
+    const received = typeof issue.input === "string" ? issue.input : "";
+    if (!received || received.length > 40) return "expected one of the official classes";
+    return `expected one of the official classes; received "${received}"`;
+  },
+});
 
 export const checkSchema = z.strictObject({
   id: z.string().min(1),
@@ -246,10 +258,9 @@ export const racePackageSchema = z
     registrations: z.array(eventRegistrationSchema),
   })
   .superRefine((race, ctx) => {
-    const expected = [...RIDER_CLASSES];
     const classesMatch =
-      race.classes.length === expected.length &&
-      expected.every((riderClass, index) => race.classes[index] === riderClass);
+      sameClassList(race.classes, RIDER_CLASSES) ||
+      sameClassList(race.classes, LEGACY_RIDER_CLASSES);
     if (!classesMatch) {
       ctx.addIssue({
         code: "custom",

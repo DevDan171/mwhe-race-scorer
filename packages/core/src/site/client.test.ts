@@ -150,6 +150,83 @@ describe("getRacePackage", () => {
       }),
     ).rejects.toBeInstanceOf(SiteApiError);
   });
+
+  it("names the class field when the site sends a class this version does not list", async () => {
+    const pack = createSampleRacePackage();
+    pack.races[0]?.startRows[0]?.classes.splice(3, 0, "Not A Class" as never);
+    await expect(
+      getRacePackage({
+        baseUrl: "https://midwesthardenduro.com",
+        eventId: SAMPLE_EVENT_ID,
+        token: "director",
+        fetch: async () =>
+          new Response(JSON.stringify({ ok: true, racePackage: pack }), { status: 200 }),
+      }),
+    ).rejects.toThrow(
+      /racePackage\.races\[0\]\.startRows\[0\]\.classes\[3\]: expected one of the official classes; received "Not A Class"/,
+    );
+  });
+
+  it("shows the site's no-race message instead of the unreadable-package banner", async () => {
+    const message =
+      "This event has no race with checkpoints yet. Add a race and its checkpoints on the site first.";
+    const fetchImpl = async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          message,
+          error: "event_not_ready",
+          racePackage: { schemaVersion: 1, races: [] },
+        }),
+        { status: 200 },
+      );
+    await expect(
+      getRacePackage({
+        baseUrl: "https://midwesthardenduro.com",
+        eventId: SAMPLE_EVENT_ID,
+        token: "director",
+        fetch: fetchImpl,
+      }),
+    ).rejects.toMatchObject({
+      code: "event_not_ready",
+      message: expect.stringContaining(message),
+    });
+
+    await expect(
+      getRacePackage({
+        baseUrl: "https://midwesthardenduro.com",
+        eventId: SAMPLE_EVENT_ID,
+        token: "director",
+        fetch: async () =>
+          new Response(
+            JSON.stringify({ ok: false, error: "event_not_ready", message, extra: true }),
+            { status: 409 },
+          ),
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "event_not_ready",
+      message: expect.stringContaining("no race with checkpoints"),
+    });
+  });
+
+  it("does not put a rider name in a package error", async () => {
+    const pack = createSampleRacePackage();
+    const rider = pack.riders[0];
+    if (rider) rider.name = "";
+    await expect(
+      getRacePackage({
+        baseUrl: "https://midwesthardenduro.com",
+        eventId: SAMPLE_EVENT_ID,
+        token: "director",
+        fetch: async () =>
+          new Response(JSON.stringify({ ok: true, racePackage: pack }), { status: 200 }),
+      }),
+    ).rejects.toSatisfy((error: unknown) => {
+      const message = error instanceof Error ? error.message : "";
+      return message.includes("riders[0].name") && !message.includes("Alex");
+    });
+  });
 });
 
 describe("signInWithPassword", () => {

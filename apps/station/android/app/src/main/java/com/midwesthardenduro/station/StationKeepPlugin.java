@@ -1,24 +1,17 @@
 package com.midwesthardenduro.station;
 
-import android.Manifest;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.WindowManager;
-import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.getcapacitor.annotation.Permission;
-import com.getcapacitor.annotation.PermissionCallback;
 
-@CapacitorPlugin(
-    name = "StationKeep",
-    permissions = { @Permission(strings = { Manifest.permission.CAMERA }, alias = "camera") }
-)
+@CapacitorPlugin(name = "StationKeep")
 public class StationKeepPlugin extends Plugin {
     private static volatile boolean recording = false;
 
@@ -58,24 +51,6 @@ public class StationKeepPlugin extends Plugin {
                 .clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
         }
         call.resolve();
-    }
-
-    @PluginMethod
-    public void ensureCamera(PluginCall call) {
-        if (getPermissionState("camera") == PermissionState.GRANTED) {
-            call.resolve();
-            return;
-        }
-        requestPermissionForAlias("camera", call, "cameraPermsCallback");
-    }
-
-    @PermissionCallback
-    private void cameraPermsCallback(PluginCall call) {
-        if (getPermissionState("camera") == PermissionState.GRANTED) {
-            call.resolve();
-        } else {
-            call.reject("Camera permission is needed to scan a code.");
-        }
     }
 
     private void askToIgnoreBatteryOptimizations() {

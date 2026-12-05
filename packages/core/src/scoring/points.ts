@@ -1,5 +1,4 @@
-import type { RiderClass } from "../classes.js";
-import { RIDER_CLASSES } from "../classes.js";
+import { STORED_RIDER_CLASSES, type StoredRiderClass } from "../classes.js";
 import type { ResultStatus } from "../schemas/results.js";
 
 /**
@@ -31,20 +30,20 @@ export interface SeriesEventResult {
   /** `YYYY-MM-DD`. Newer dates outrank older ones when points are tied. */
   date: string;
   riderNumber: number;
-  class: RiderClass | null;
+  class: StoredRiderClass | null;
   positionInClass: number | null;
   status: ResultStatus;
 }
 
 export interface SeriesStanding {
   riderNumber: number;
-  class: RiderClass;
+  class: StoredRiderClass;
   points: number;
   rank: number;
 }
 
 export interface ClassStandings {
-  class: RiderClass;
+  class: StoredRiderClass;
   rows: SeriesStanding[];
   /**
    * True when a points tie had to look past the most recent event because
@@ -60,7 +59,7 @@ interface Finish {
 
 interface Accumulator {
   riderNumber: number;
-  class: RiderClass;
+  class: StoredRiderClass;
   points: number;
   finishes: Map<string, Finish | "none">;
 }
@@ -105,7 +104,7 @@ export function rankSeries(events: readonly SeriesEventResult[]): ClassStandings
     riders.set(key, accumulator);
   }
 
-  return RIDER_CLASSES.flatMap((riderClass) => {
+  return STORED_RIDER_CLASSES.flatMap((riderClass) => {
     const group = [...riders.values()].filter((rider) => rider.class === riderClass);
     if (group.length === 0) return [];
     group.sort((a, b) => compareStandings(a, b, eventOrder));

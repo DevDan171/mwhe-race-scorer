@@ -11,7 +11,6 @@ flowchart LR
   site -->|"RacePackage"| laptop
   laptop -->|"roster deltas"| station
   station -->|"punches"| laptop
-  station -->|"QR frames"| station
   laptop -->|"ResultsPayload"| site
 ```
 
@@ -29,7 +28,7 @@ Phase 1 stores the race in SQLite and talks to the site for the race package:
 
 The laptop also runs a small HTTP server for the phones. In the Windows app that server is Rust and axum, inside the Tauri process, bound to `0.0.0.0:8788`. Ubuntu CI does not compile the Tauri shell. It does run `cargo test` for `apps/laptop/sync-server`, which is the axum listener without the window. The browser preview (`pnpm dev:laptop`) serves the same routes from Vite so a phone and the laptop can be tried on one computer. That preview listens on `http://127.0.0.1:1420` and is not what runs on race day.
 
-Each phone gets its own pairing secret. The laptop shows it as a QR code. The phone sends `Authorization: Bearer <secret>` on `/sync/pair`, `/sync/punches`, and `/sync/roster`. There is no shared global key. A secret is good for one phone. The server accepts a punch it has already stored as a duplicate, and a voided copy wins if it arrives later.
+Each phone gets its own pairing secret after Find laptops (Approve or Deny on the laptop) or the 6-digit code. The phone sends `Authorization: Bearer <secret>` on `/sync/pair`, `/sync/punches`, and `/sync/roster`. There is no shared global key. A secret is good for one phone. The server accepts a punch it has already stored as a duplicate, and a voided copy wins if it arrives later.
 
 Ubuntu CI does not compile the Tauri shell. The Windows workflow does, and it publishes an NSIS installer. The registration rules, the download client, the SQLite store, and the sync rules are tested in TypeScript. See [release.md](release.md) and [RELEASING.md](RELEASING.md).
 
@@ -39,7 +38,7 @@ Android only, Capacitor + React. A phone is locked to one check at setup. It hol
 
 Punches are written to a file on the phone before the keypad clears. A second file keeps the previous copy. Re-syncing the same punch is safe. The screen stays on while the check is live, and a foreground service asks Android not to kill the process.
 
-If a phone cannot reach the laptop, it shows its punches as one or more QR codes. The laptop scans them or takes a pasted payload. The laptop shows roster deltas since that phone's roster version as QR codes the phone scans. Chunking and reassembly live in `@mwhe/core`.
+If a phone cannot reach the laptop, the punches stay on the phone and sync when it is back in range. Put the laptop and phones on a phone hotspot or a spare router and use Find laptops again.
 
 The Android project is `apps/station/android`. The oldest phone is Android 8, API 26. The APK is attached to GitHub Releases. See [release.md](release.md) and [station-guide.md](station-guide.md).
 

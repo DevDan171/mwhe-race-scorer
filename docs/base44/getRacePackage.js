@@ -26,11 +26,14 @@ const RIDER_CLASSES = [
   "+40A",
   "+40B",
   "+40C",
+  "+50",
+  "+60",
   "Womens",
   "Womens Pro",
   "Electric Sportsman",
   "Electric Pro",
-  "65/85",
+  "65cc",
+  "85cc",
   "50cc",
 ];
 

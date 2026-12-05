@@ -1,4 +1,4 @@
-import { RIDER_CLASSES, type RiderClass } from "../classes.js";
+import { isStoredRiderClass, type RiderClass } from "../classes.js";
 import {
   changelogEntrySchema,
   createChangelogEntry,
@@ -294,7 +294,7 @@ export function registerNewRider(
   if (!seriesId) {
     throw new RegistrationError("missing_field", "A series id is required");
   }
-  if (!RIDER_CLASSES.includes(input.class)) {
+  if (!isStoredRiderClass(input.class)) {
     throw new RegistrationError("missing_field", "Class is required");
   }
   assertValidNumber(input.number);
@@ -402,7 +402,7 @@ export function changeRiderClass(
   input: { riderNumber: number; nextClass: RiderClass; audit: ChangeAudit },
 ): RaceDayState {
   const registration = findRegistration(state, input.riderNumber);
-  if (!RIDER_CLASSES.includes(input.nextClass)) {
+  if (!isStoredRiderClass(input.nextClass)) {
     throw new RegistrationError("missing_field", "Class is required");
   }
   if (registration.class === input.nextClass) {
@@ -598,7 +598,7 @@ export function moveClassToStartRow(
     audit: ChangeAudit;
   },
 ): RaceDayState {
-  if (!RIDER_CLASSES.includes(input.riderClass)) {
+  if (!isStoredRiderClass(input.riderClass)) {
     throw new RegistrationError("missing_field", "Class is required");
   }
   const current = findRace(state, input.raceId);
@@ -800,7 +800,7 @@ export function addStartRow(
   state: RaceDayState,
   input: { raceId: string; riderClass: RiderClass; rowId: string; audit: ChangeAudit },
 ): RaceDayState {
-  if (!RIDER_CLASSES.includes(input.riderClass)) {
+  if (!isStoredRiderClass(input.riderClass)) {
     throw new RegistrationError("missing_field", "Class is required");
   }
   const rowId = input.rowId.trim();
@@ -1013,7 +1013,7 @@ function changeClassOnStartRow(
   },
   action: "add" | "remove",
 ): RaceDayState {
-  if (!RIDER_CLASSES.includes(input.riderClass)) {
+  if (!isStoredRiderClass(input.riderClass)) {
     throw new RegistrationError("missing_field", "Class is required");
   }
   const current = findRace(state, input.raceId);
@@ -1279,7 +1279,7 @@ function normalizePlacements(
   riderClass: RiderClass,
   placements: readonly RacePlacement[],
 ): RacePlacement[] {
-  if (!RIDER_CLASSES.includes(riderClass)) {
+  if (!isStoredRiderClass(riderClass)) {
     throw new RegistrationError("missing_field", "Class is required");
   }
   const seen = new Set<string>();

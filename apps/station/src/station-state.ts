@@ -206,28 +206,27 @@ export function unsyncedCount(state: StationState): number {
   return fresh + state.pendingVoidIds.length;
 }
 
-export function resetAllowed(state: StationState, codesShown: boolean): boolean {
-  return unsyncedCount(state) === 0 || codesShown;
+export function resetAllowed(state: StationState): boolean {
+  return unsyncedCount(state) === 0;
 }
 
 /** Clears the pairing. Keeps deviceId. Caller archives the previous state first. */
-export function resetStation(state: StationState, codesShown: boolean): StationState {
-  if (!resetAllowed(state, codesShown)) {
-    throw new Error("Sync or show punch codes before resetting this phone.");
+export function resetStation(state: StationState): StationState {
+  if (!resetAllowed(state)) {
+    throw new Error(
+      "Sync before resetting this phone. Times that have not reached the laptop stay here.",
+    );
   }
   return clearedStation(state);
 }
 
 /**
  * Clears the station even when punches have not reached a laptop.
- * The caller archives first and shows the punch codes. Device id and settings stay.
+ * The caller saves an archive on the phone first. Device id and settings stay.
  */
-export function fullResetStation(
-  state: StationState,
-  codesPrepared: boolean,
-): StationState {
-  if (!codesPrepared) {
-    throw new Error("Show the punch codes before erasing this phone.");
+export function fullResetStation(state: StationState, archived: boolean): StationState {
+  if (!archived) {
+    throw new Error("Save the archive before erasing this phone.");
   }
   return clearedStation(state);
 }
