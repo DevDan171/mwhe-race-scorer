@@ -290,6 +290,7 @@ export function Scoring() {
               <th>NUMBER</th>
               <th>NAME</th>
               <th>CLASS</th>
+              <th>CLASS PLACE</th>
               <th>CHECKS</th>
               <th>TIME</th>
               <th>LAPS</th>
@@ -303,6 +304,7 @@ export function Scoring() {
                 <td>#{row.number}</td>
                 <td>{row.name}</td>
                 <td>{row.class ?? "—"}</td>
+                <td>{row.positionInClass ?? "—"}</td>
                 <td>{row.checks}</td>
                 <td>{formatSeconds(row.totalTimeSeconds)}</td>
                 <td>{lapSummary(row)}</td>
