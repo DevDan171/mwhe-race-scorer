@@ -15,6 +15,7 @@ import {
   readRosterFrames,
   riderStartSchema,
   rowStartSchema,
+  startRowBriefSchema,
   stationPairingSchema,
   versionsMatch,
   type PhoneRoster,
@@ -23,6 +24,7 @@ import {
   type RiderStart,
   type RosterDeltaMessage,
   type RowStart,
+  type StartRowBrief,
   type StationHelloAck,
   type StationPairing,
   type StationRole,
@@ -57,15 +59,7 @@ export const stationSetupSchema = z.strictObject({
     .regex(/^[0-9a-f]{64}$/)
     .nullable()
     .default(null),
-  startRows: z
-    .array(
-      z.strictObject({
-        order: z.number().int().positive(),
-        label: z.string().min(1),
-        classes: z.array(z.string().min(1)).min(1),
-      }),
-    )
-    .default([]),
+  startRows: z.array(startRowBriefSchema).default([]),
 });
 
 export type StationSetup = z.infer<typeof stationSetupSchema>;
@@ -201,9 +195,21 @@ export function endLive(state: StationState): StationState {
 }
 
 export function unsyncedCount(state: StationState): number {
-  const items = [...state.punches, ...state.rowStarts, ...state.riderStarts];
+  const punches = state.punches.filter((punch) => !punch.practice);
+  const items = [...punches, ...state.rowStarts, ...state.riderStarts];
   const fresh = items.filter((item) => !state.syncedIds.includes(item.uuid)).length;
   return fresh + state.pendingVoidIds.length;
+}
+
+/** Replace the plan with the laptop's latest rows. Sent row taps stay on the phone. */
+export function mergeStartRows(
+  current: readonly StartRowBrief[],
+  incoming: readonly StartRowBrief[] | undefined,
+): StartRowBrief[] {
+  if (!incoming || incoming.length === 0) return [...current];
+  const byOrder = new Map(current.map((row) => [row.order, row]));
+  for (const row of incoming) byOrder.set(row.order, row);
+  return [...byOrder.values()].sort((a, b) => a.order - b.order);
 }
 
 export function resetAllowed(state: StationState): boolean {
@@ -548,6 +554,7 @@ export function applyHelloAck(state: StationState, ack: StationHelloAck): Statio
       goLiveAllowed: allowed,
       hubVersion: ack.hubVersion,
       adminPinHash: ack.adminPinHash ?? state.setup.adminPinHash,
+      startRows: mergeStartRows(state.setup.startRows, ack.startRows),
     },
   });
 }
@@ -583,6 +590,7 @@ export function applySyncResult(state: StationState, result: SyncResult): Statio
       goLiveAllowed: result.goLiveAllowed,
       hubVersion: result.hubVersion,
       adminPinHash: result.adminPinHash ?? withRoster.setup?.adminPinHash ?? null,
+      startRows: mergeStartRows(withRoster.setup?.startRows ?? [], result.startRows),
     },
   });
 }

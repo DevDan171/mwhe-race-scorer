@@ -51,6 +51,10 @@ pub struct StartRowBrief {
     pub order: i64,
     pub label: String,
     pub classes: Vec<String>,
+    #[serde(default)]
+    pub rider_numbers: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -265,11 +269,20 @@ impl Hub {
             .trim()
             .trim_start_matches('v')
             .to_string();
-        let sha = manifest.get("sha256").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let sha = manifest
+            .get("sha256")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if version != self.hub_version.trim().trim_start_matches('v') {
             return Err("That station APK is not this laptop's version.".into());
         }
-        if manifest.get("debug").and_then(Value::as_bool).unwrap_or(false) {
+        if manifest
+            .get("debug")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             return Err("A debug station build is not offered to phones.".into());
         }
         let actual = sha256_hex(&apk);
@@ -295,7 +308,9 @@ impl Hub {
     }
 
     pub fn station_update_apk(&self) -> Option<Vec<u8>> {
-        self.station_update.as_ref().map(|update| update.apk.clone())
+        self.station_update
+            .as_ref()
+            .map(|update| update.apk.clone())
     }
 
     pub fn snapshot(&self, urls: &[String]) -> Snapshot {
@@ -315,9 +330,16 @@ impl Hub {
         }
     }
 
-    pub fn seed(&mut self, stored: Option<Value>, deltas: Vec<Value>, version: &str) -> Result<(), String> {
+    pub fn seed(
+        &mut self,
+        stored: Option<Value>,
+        deltas: Vec<Value>,
+        version: &str,
+    ) -> Result<(), String> {
         let incoming = match stored {
-            Some(value) => serde_json::from_value::<Stored>(value).map_err(|err| err.to_string())?,
+            Some(value) => {
+                serde_json::from_value::<Stored>(value).map_err(|err| err.to_string())?
+            }
             None => Stored {
                 settings: WarnSetting {
                     clock_offset_warn_ms: self.settings_warn_ms,
@@ -380,7 +402,11 @@ impl Hub {
         Ok(())
     }
 
-    pub fn create_pairing(&mut self, input: PairingInput, now: &str) -> Result<PairingPayload, String> {
+    pub fn create_pairing(
+        &mut self,
+        input: PairingInput,
+        now: &str,
+    ) -> Result<PairingPayload, String> {
         let secret = new_secret();
         let payload = pairing_payload(self, &input, &secret, now, &trim_url(&input.hub_url));
         self.stations.push(Station {
@@ -444,7 +470,8 @@ impl Hub {
     }
 
     pub fn add_punch(&mut self, punch: Value) -> Result<(), String> {
-        let punch: Punch = serde_json::from_value(punch).map_err(|_| "That punch was not understood.".to_string())?;
+        let punch: Punch = serde_json::from_value(punch)
+            .map_err(|_| "That punch was not understood.".to_string())?;
         validate_punch(&punch)?;
         self.punches = merge_punches(self.punches.clone(), &[punch]);
         Ok(())
@@ -471,7 +498,8 @@ impl Hub {
     }
 
     fn import_starts(&mut self, text: &str) -> Result<(), String> {
-        let value: Value = serde_json::from_str(text).map_err(|_| "That text is not a station QR payload.".to_string())?;
+        let value: Value = serde_json::from_str(text)
+            .map_err(|_| "That text is not a station QR payload.".to_string())?;
         let frames = match value {
             Value::Array(items) => items,
             other => vec![other],
@@ -481,16 +509,23 @@ impl Hub {
             if kind != "qr_start_export" {
                 return Err("That text is not a start export.".into());
             }
-            let items = frame.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+            let items = frame
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             for item in items {
                 let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
                 if kind == "row" {
-                    let start: RowStart = serde_json::from_value(item.get("start").cloned().unwrap_or(Value::Null))
-                        .map_err(|_| "A row start in this QR was not understood.".to_string())?;
+                    let start: RowStart =
+                        serde_json::from_value(item.get("start").cloned().unwrap_or(Value::Null))
+                            .map_err(|_| "A row start in this QR was not understood.".to_string())?;
                     self.row_starts = merge_row_starts(self.row_starts.clone(), &[start]);
                 } else if kind == "rider" {
-                    let start: RiderStart = serde_json::from_value(item.get("start").cloned().unwrap_or(Value::Null))
-                        .map_err(|_| "A rider start in this QR was not understood.".to_string())?;
+                    let start: RiderStart = serde_json::from_value(
+                        item.get("start").cloned().unwrap_or(Value::Null),
+                    )
+                    .map_err(|_| "A rider start in this QR was not understood.".to_string())?;
                     self.rider_starts = merge_rider_starts(self.rider_starts.clone(), &[start]);
                 }
             }
@@ -499,8 +534,10 @@ impl Hub {
     }
 
     pub fn set_manual_start(&mut self, start: Value) -> Result<(), String> {
-        let parsed: ManualStart = serde_json::from_value(start).map_err(|_| "That start was not understood.".to_string())?;
-        self.manual_starts.retain(|entry| entry.rider_number != parsed.rider_number);
+        let parsed: ManualStart = serde_json::from_value(start)
+            .map_err(|_| "That start was not understood.".to_string())?;
+        self.manual_starts
+            .retain(|entry| entry.rider_number != parsed.rider_number);
         self.manual_starts.push(parsed);
         Ok(())
     }
@@ -516,7 +553,8 @@ impl Hub {
     }
 
     pub fn set_row_clock(&mut self, start: Value) -> Result<(), String> {
-        let parsed: RowStart = serde_json::from_value(start).map_err(|_| "That row start was not understood.".to_string())?;
+        let parsed: RowStart = serde_json::from_value(start)
+            .map_err(|_| "That row start was not understood.".to_string())?;
         self.row_starts = merge_row_starts(self.row_starts.clone(), &[parsed]);
         Ok(())
     }
@@ -531,7 +569,14 @@ impl Hub {
         encode_roster(&deltas, event_id, &now)
     }
 
-    pub fn handle(&mut self, method: &str, path: &str, authorization: Option<&str>, body: Option<Value>, now: &str) -> HttpReply {
+    pub fn handle(
+        &mut self,
+        method: &str,
+        path: &str,
+        authorization: Option<&str>,
+        body: Option<Value>,
+        now: &str,
+    ) -> HttpReply {
         let route = path.split('?').next().unwrap_or(path);
         if method.eq_ignore_ascii_case("GET") && route == "/sync/discover" {
             return HttpReply {
@@ -578,11 +623,27 @@ impl Hub {
         let Some(body) = body else {
             return bad("That pairing request was not understood.");
         };
-        let device_id = body.get("deviceId").and_then(Value::as_str).unwrap_or("").to_string();
-        let device_name = body.get("deviceName").and_then(Value::as_str).unwrap_or("").to_string();
-        let hub_url = body.get("hubUrl").and_then(Value::as_str).unwrap_or("").to_string();
+        let device_id = body
+            .get("deviceId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let device_name = body
+            .get("deviceName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let hub_url = body
+            .get("hubUrl")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let code = body.get("code").and_then(Value::as_str).map(str::to_string);
-        if device_id.is_empty() || device_name.is_empty() || hub_url.is_empty() || device_name.len() > 40 {
+        if device_id.is_empty()
+            || device_name.is_empty()
+            || hub_url.is_empty()
+            || device_name.len() > 40
+        {
             return bad("That pairing request was not understood.");
         }
         if let Some(code) = code.as_deref() {
@@ -593,7 +654,10 @@ impl Hub {
             if !fresh || self.pairing_code.as_deref() != Some(code) {
                 return HttpReply {
                     status: 401,
-                    body: error_body("unauthorized", "That pairing code is not the one on the laptop."),
+                    body: error_body(
+                        "unauthorized",
+                        "That pairing code is not the one on the laptop.",
+                    ),
                 };
             }
         } else {
@@ -605,9 +669,10 @@ impl Hub {
             let recent = self.pair_requests.iter().any(|entry| {
                 entry.get("status").and_then(Value::as_str) == Some("pending")
                     && entry.get("deviceId").and_then(Value::as_str) == Some(device_id.as_str())
-                    && entry.get("createdAt").and_then(Value::as_str).is_some_and(|created| {
-                        chrono_gap_under(created, now, 15)
-                    })
+                    && entry
+                        .get("createdAt")
+                        .and_then(Value::as_str)
+                        .is_some_and(|created| chrono_gap_under(created, now, 15))
             });
             if recent || pending >= 8 {
                 return HttpReply {
@@ -643,21 +708,63 @@ impl Hub {
         };
         let request = self.pair_requests[index].clone();
         let input = PairingInput {
-            hub_url: request.get("hubUrl").and_then(Value::as_str).unwrap_or("").to_string(),
-            event_id: request.get("eventId").and_then(Value::as_str).unwrap_or("").to_string(),
-            event_name: request.get("eventName").and_then(Value::as_str).unwrap_or("").to_string(),
-            race_id: request.get("raceId").and_then(Value::as_str).unwrap_or("").to_string(),
-            race_name: request.get("raceName").and_then(Value::as_str).unwrap_or("").to_string(),
-            check_id: request.get("checkId").and_then(Value::as_str).unwrap_or("").to_string(),
-            check_name: request.get("checkName").and_then(Value::as_str).unwrap_or("").to_string(),
-            role: request.get("role").and_then(Value::as_str).unwrap_or("check").to_string(),
-            start_rows: Vec::new(),
+            hub_url: request
+                .get("hubUrl")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            event_id: request
+                .get("eventId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            event_name: request
+                .get("eventName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            race_id: request
+                .get("raceId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            race_name: request
+                .get("raceName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            check_id: request
+                .get("checkId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            check_name: request
+                .get("checkName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            role: request
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("check")
+                .to_string(),
+            start_rows: self.planned_rows(
+                request.get("raceId").and_then(Value::as_str).unwrap_or(""),
+                request
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .unwrap_or("check"),
+            ),
         };
         let Ok(payload) = self.create_pairing(input, now) else {
             return bad("The laptop could not create that pairing.");
         };
         let pairing = serde_json::to_value(&payload).unwrap_or(Value::Null);
-        if let Some(saved) = self.pair_requests.iter_mut().find(|entry| entry.get("id").and_then(Value::as_str) == Some(id)) {
+        if let Some(saved) = self
+            .pair_requests
+            .iter_mut()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
+        {
             saved["status"] = json!("approved");
             saved["pairing"] = pairing.clone();
         }
@@ -676,12 +783,19 @@ impl Hub {
             return bad("That pairing request is no longer waiting.");
         };
         saved["status"] = json!("denied");
-        HttpReply { status: 200, body: json!({ "status": "denied", "requestId": id }) }
+        HttpReply {
+            status: 200,
+            body: json!({ "status": "denied", "requestId": id }),
+        }
     }
 
     fn pair_status(&mut self, id: &str, now: &str) -> HttpReply {
         self.expire_pair_requests(now);
-        let Some(request) = self.pair_requests.iter().find(|entry| entry.get("id").and_then(Value::as_str) == Some(id)) else {
+        let Some(request) = self
+            .pair_requests
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
+        else {
             return bad("That pairing request was not found.");
         };
         match request.get("status").and_then(Value::as_str) {
@@ -689,9 +803,18 @@ impl Hub {
                 status: 200,
                 body: json!({ "status": "approved", "requestId": id, "pairing": request.get("pairing").cloned().unwrap_or(Value::Null) }),
             },
-            Some("denied") => HttpReply { status: 403, body: error_body("conflict", "The laptop denied this phone.") },
-            Some("expired") => HttpReply { status: 410, body: error_body("conflict", "That pairing request expired. Ask again.") },
-            _ => HttpReply { status: 202, body: json!({ "status": "pending", "requestId": id }) },
+            Some("denied") => HttpReply {
+                status: 403,
+                body: error_body("conflict", "The laptop denied this phone."),
+            },
+            Some("expired") => HttpReply {
+                status: 410,
+                body: error_body("conflict", "That pairing request expired. Ask again."),
+            },
+            _ => HttpReply {
+                status: 202,
+                body: json!({ "status": "pending", "requestId": id }),
+            },
         }
     }
 
@@ -740,10 +863,17 @@ impl Hub {
         if station.revoked {
             return forgotten();
         }
-        if hello.event_id != station.event_id || hello.race_id != station.race_id || hello.check_id != station.check_id {
+        if hello.event_id != station.event_id
+            || hello.race_id != station.race_id
+            || hello.check_id != station.check_id
+        {
             return conflict("This code was made for a different check.");
         }
-        if station.device_id.as_deref().is_some_and(|id| id != hello.device_id) {
+        if station
+            .device_id
+            .as_deref()
+            .is_some_and(|id| id != hello.device_id)
+        {
             return conflict("This pairing is already used by another phone.");
         }
         let Ok(offset) = clock_offset(&hello.device_now, now) else {
@@ -751,8 +881,14 @@ impl Hub {
         };
         let allowed = versions_match(&self.hub_version, &hello.app_version);
         let event_id = self.stations[index].event_id.clone();
+        let race_id = self.stations[index].race_id.clone();
+        let role = self.stations[index].role.clone();
         let deltas = self.deltas_since(&event_id, hello.roster_version);
+        let planned = self.planned_rows(&race_id, &role);
         let station = &mut self.stations[index];
+        if !planned.is_empty() {
+            station.start_rows = planned.clone();
+        }
         station.device_id = Some(hello.device_id);
         station.app_version = Some(hello.app_version);
         if hello.battery_percent.is_some() {
@@ -781,6 +917,7 @@ impl Hub {
                 "rosterDeltas": deltas,
                 "clockOffsetWarnMs": self.settings_warn_ms,
                 "adminPinHash": self.admin_pin_hash,
+                "startRows": planned,
             }),
         }
     }
@@ -792,7 +929,10 @@ impl Hub {
         let Ok(message) = serde_json::from_value::<Push>(body.unwrap_or(Value::Null)) else {
             return bad("The punch upload was not understood.");
         };
-        if message.schema_version != 1 || message.kind != "push_punches" || message.sent_at.is_empty() {
+        if message.schema_version != 1
+            || message.kind != "push_punches"
+            || message.sent_at.is_empty()
+        {
             return bad("The punch upload was not understood.");
         }
         let station = &self.stations[index];
@@ -802,13 +942,25 @@ impl Hub {
         if message.event_id != station.event_id {
             return conflict("These punches are for a different event.");
         }
-        if message.race_id.as_ref().is_some_and(|id| id != &station.race_id) {
+        if message
+            .race_id
+            .as_ref()
+            .is_some_and(|id| id != &station.race_id)
+        {
             return conflict("These punches are for a different race.");
         }
-        if message.check_id.as_ref().is_some_and(|id| id != &station.check_id) {
+        if message
+            .check_id
+            .as_ref()
+            .is_some_and(|id| id != &station.check_id)
+        {
             return conflict("These punches are for a different check.");
         }
-        if station.device_id.as_deref().is_some_and(|id| id != message.device_id) {
+        if station
+            .device_id
+            .as_deref()
+            .is_some_and(|id| id != message.device_id)
+        {
             return conflict("This pairing is already used by another phone.");
         }
         for punch in &message.punches {
@@ -822,11 +974,15 @@ impl Hub {
                 return bad("A punch in this upload is for a different check.");
             }
         }
-        let (punches, accepted, duplicates, voids_applied) = merge_counts(&self.punches, &message.punches);
+        let (punches, accepted, duplicates, voids_applied) =
+            merge_counts(&self.punches, &message.punches);
         self.punches = punches;
         self.row_starts = merge_row_starts(self.row_starts.clone(), &message.row_starts);
         self.rider_starts = merge_rider_starts(self.rider_starts.clone(), &message.rider_starts);
-        let app_version = message.app_version.clone().or_else(|| self.stations[index].app_version.clone());
+        let app_version = message
+            .app_version
+            .clone()
+            .or_else(|| self.stations[index].app_version.clone());
         let allowed = app_version
             .as_ref()
             .map(|version| versions_match(&self.hub_version, version))
@@ -839,10 +995,18 @@ impl Hub {
         } else {
             self.stations[index].clock_offset_ms.unwrap_or(0)
         };
-        let since = message.roster_version.unwrap_or(self.stations[index].roster_version);
+        let since = message
+            .roster_version
+            .unwrap_or(self.stations[index].roster_version);
         let event_id = self.stations[index].event_id.clone();
+        let race_id = self.stations[index].race_id.clone();
+        let role = self.stations[index].role.clone();
         let deltas = self.deltas_since(&event_id, since);
+        let planned = self.planned_rows(&race_id, &role);
         let station = &mut self.stations[index];
+        if !planned.is_empty() {
+            station.start_rows = planned.clone();
+        }
         station.device_id = Some(message.device_id);
         station.app_version = app_version.clone();
         if message.battery_percent.is_some() {
@@ -878,8 +1042,28 @@ impl Hub {
                 "reason": if app_version.is_some() && !allowed { json!("app_version_mismatch") } else { Value::Null },
                 "clockOffsetWarnMs": self.settings_warn_ms,
                 "adminPinHash": self.admin_pin_hash,
+                "startRows": planned,
             }),
         }
+    }
+
+    fn planned_rows(&self, race_id: &str, role: &str) -> Vec<StartRowBrief> {
+        if role != "start" {
+            return Vec::new();
+        }
+        let Some(races) = self.discovery_races.as_array() else {
+            return Vec::new();
+        };
+        for race in races {
+            if race.get("raceId").and_then(Value::as_str) != Some(race_id) {
+                continue;
+            }
+            let Some(rows) = race.get("startRows") else {
+                return Vec::new();
+            };
+            return serde_json::from_value(rows.clone()).unwrap_or_default();
+        }
+        Vec::new()
     }
 
     fn roster_get(&mut self, secret: Option<&str>, path: &str, now: &str) -> HttpReply {
@@ -906,7 +1090,9 @@ impl Hub {
 
     fn find_station(&self, secret: Option<&str>) -> Option<usize> {
         let secret = secret?;
-        self.stations.iter().position(|station| secrets_match(&station.pairing_secret, secret))
+        self.stations
+            .iter()
+            .position(|station| secrets_match(&station.pairing_secret, secret))
     }
 
     fn deltas_since(&self, event_id: &str, since: i64) -> Vec<RosterDelta> {
@@ -1011,7 +1197,8 @@ impl<'de> Deserialize<'de> for WarnSetting {
 fn parse_deltas(deltas: Vec<Value>) -> Result<Vec<RosterDelta>, String> {
     let mut parsed = Vec::new();
     for (index, value) in deltas.into_iter().enumerate() {
-        let delta: RosterDelta = serde_json::from_value(value).map_err(|_| "A roster delta was not understood.".to_string())?;
+        let delta: RosterDelta = serde_json::from_value(value)
+            .map_err(|_| "A roster delta was not understood.".to_string())?;
         if delta.schema_version != 1 || delta.kind != "roster_delta" {
             return Err("A roster delta was not understood.".into());
         }
@@ -1067,7 +1254,13 @@ fn merge_counts(existing: &[Punch], incoming: &[Punch]) -> (Vec<Punch>, i64, i64
     (punches, accepted, duplicates, voids_applied)
 }
 
-fn pairing_payload(hub: &Hub, input: &PairingInput, secret: &str, now: &str, hub_url: &str) -> PairingPayload {
+fn pairing_payload(
+    hub: &Hub,
+    input: &PairingInput,
+    secret: &str,
+    now: &str,
+    hub_url: &str,
+) -> PairingPayload {
     PairingPayload {
         schema_version: 1,
         kind: "station_pairing",
@@ -1127,7 +1320,10 @@ pub fn hash_admin_pin(pin: &str) -> String {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn new_secret() -> String {
@@ -1293,12 +1489,18 @@ fn parse_frames(text: &str) -> Result<Vec<QrFrame>, String> {
             .split("\n\n")
             .map(str::trim)
             .filter(|part| !part.is_empty())
-            .map(|part| serde_json::from_str(part).map_err(|_| "That text is not a station QR payload.".to_string()))
+            .map(|part| {
+                serde_json::from_str(part)
+                    .map_err(|_| "That text is not a station QR payload.".to_string())
+            })
             .collect::<Result<Vec<_>, _>>()?
     };
     values
         .into_iter()
-        .map(|value| serde_json::from_value(value).map_err(|_| "That text is not a station QR payload.".to_string()))
+        .map(|value| {
+            serde_json::from_value(value)
+                .map_err(|_| "That text is not a station QR payload.".to_string())
+        })
         .collect()
 }
 
@@ -1359,7 +1561,11 @@ fn assemble_frames(frames: &[QrFrame]) -> Result<Vec<Punch>, String> {
     Ok(punches)
 }
 
-fn encode_roster(deltas: &[&RosterDelta], event_id: &str, exported_at: &str) -> Result<Vec<String>, String> {
+fn encode_roster(
+    deltas: &[&RosterDelta],
+    event_id: &str,
+    exported_at: &str,
+) -> Result<Vec<String>, String> {
     let items: Vec<RosterDelta> = deltas.iter().map(|delta| (*delta).clone()).collect();
     let mut chunks: Vec<Vec<RosterDelta>> = Vec::new();
     if items.is_empty() {
@@ -1368,7 +1574,10 @@ fn encode_roster(deltas: &[&RosterDelta], event_id: &str, exported_at: &str) -> 
     let mut cursor = 0;
     while cursor < items.len() {
         let mut take = 1;
-        while cursor + take < items.len() && frame_len(&items[cursor..cursor + take + 1], event_id, exported_at) <= QR_CHUNK_MAX_CHARS {
+        while cursor + take < items.len()
+            && frame_len(&items[cursor..cursor + take + 1], event_id, exported_at)
+                <= QR_CHUNK_MAX_CHARS
+        {
             take += 1;
         }
         chunks.push(items[cursor..cursor + take].to_vec());
@@ -1378,7 +1587,16 @@ fn encode_roster(deltas: &[&RosterDelta], event_id: &str, exported_at: &str) -> 
     Ok(chunks
         .iter()
         .enumerate()
-        .map(|(index, slice)| serde_json::to_string(&roster_frame(slice, event_id, exported_at, index as i64 + 1, parts)).unwrap())
+        .map(|(index, slice)| {
+            serde_json::to_string(&roster_frame(
+                slice,
+                event_id,
+                exported_at,
+                index as i64 + 1,
+                parts,
+            ))
+            .unwrap()
+        })
         .collect())
 }
 
@@ -1388,7 +1606,13 @@ fn frame_len(slice: &[RosterDelta], event_id: &str, exported_at: &str) -> usize 
         .unwrap_or(usize::MAX)
 }
 
-fn roster_frame(slice: &[RosterDelta], event_id: &str, exported_at: &str, part: i64, parts: i64) -> Value {
+fn roster_frame(
+    slice: &[RosterDelta],
+    event_id: &str,
+    exported_at: &str,
+    part: i64,
+    parts: i64,
+) -> Value {
     json!({
         "schemaVersion": 1,
         "type": "qr_roster_export",
@@ -1458,7 +1682,13 @@ mod tests {
     fn wrong_secret_is_rejected_without_echoing_it() {
         let mut hub = Hub::new("0.3.0");
         hub.stations.push(station(secret()));
-        let reply = hub.handle("POST", "/sync/pair", Some("Bearer nope"), None, "2026-06-14T15:00:00.000Z");
+        let reply = hub.handle(
+            "POST",
+            "/sync/pair",
+            Some("Bearer nope"),
+            None,
+            "2026-06-14T15:00:00.000Z",
+        );
         assert_eq!(reply.status, 401);
         let body = reply.body.to_string();
         assert!(!body.contains(secret()));
@@ -1612,7 +1842,8 @@ mod tests {
             "2026-06-14T15:00:00.000Z",
         );
         assert_eq!(paired.status, 200);
-        hub.forget_station("00000000-0000-4000-8000-0000000000a1").unwrap();
+        hub.forget_station("00000000-0000-4000-8000-0000000000a1")
+            .unwrap();
         assert!(hub.stations[0].revoked);
         let refused = hub.handle(
             "POST",

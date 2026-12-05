@@ -217,8 +217,8 @@ function startPairing(): StationPairing {
     checkName: "Start",
     role: "start",
     startRows: [
-      { order: 1, label: "Row 1", classes: ["Pro"] },
-      { order: 2, label: "Row 2", classes: ["A"] },
+      { order: 1, label: "Row 1", classes: ["Pro"], riderNumbers: [], startedAt: null },
+      { order: 2, label: "Row 2", classes: ["A"], riderNumbers: [], startedAt: null },
     ],
     now: "2026-06-14T14:59:58.000Z",
     secret: "cd".repeat(32),
@@ -478,11 +478,63 @@ describe("start and finish stations", () => {
     const practicing = decidePunch(setPracticeMode(synced, true), "8", LATER, false);
     if (!practicing.ok) throw new Error("expected a practice punch");
     expect(practicing.punch.practice).toBe(true);
-    expect(unsyncedCount(practicing.state)).toBe(1);
+    expect(unsyncedCount(practicing.state)).toBe(0);
+    expect(resetAllowed(practicing.state)).toBe(true);
     expect(exportPunchQr(practicing.state, LATER).join("")).not.toContain(
       '"riderNumber":8',
     );
     expect(exportPunchQr(practicing.state, LATER).join("")).toContain('"riderNumber":7');
+  });
+
+  it("acks an unknown number so reset unlocks after sync", () => {
+    const saved = decidePunch(liveState(), "7", NOW, false);
+    if (!saved.ok) throw new Error("expected a punch");
+    expect(saved.punch.unknownNumber).toBe(true);
+    expect(resetAllowed(saved.state)).toBe(false);
+    const synced = applySyncResult(saved.state, {
+      schemaVersion: 1,
+      type: "sync_result",
+      hubVersion: "0.4.0",
+      laptopNow: LATER,
+      clockOffsetMs: 0,
+      clockOffsetWarnMs: 2000,
+      goLiveAllowed: true,
+      reason: null,
+      accepted: 1,
+      duplicates: 0,
+      voidsApplied: 0,
+      rosterDeltas: [],
+    });
+    expect(synced.syncedIds).toContain(saved.punch.uuid);
+    expect(resetAllowed(synced)).toBe(true);
+  });
+
+  it("refreshes the start plan and keeps a row that was already sent", () => {
+    const live = goLive(
+      lockSetup(freshStation(DEVICE), startPairing(), NOW, "0.4.0"),
+      "0.4.0",
+    );
+    const sent = recordRowGo(live, 1, NOW, false);
+    if (!sent.ok) throw new Error("expected a row start");
+    const next = applyHelloAck(sent.state, {
+      schemaVersion: 1,
+      type: "station_hello_ack",
+      hubVersion: "0.4.0",
+      laptopNow: LATER,
+      clockOffsetMs: 0,
+      clockOffsetWarnMs: 2000,
+      goLiveAllowed: true,
+      reason: null,
+      rosterDeltas: [],
+      startRows: [
+        { order: 1, label: "Pro", classes: ["Pro"], riderNumbers: [1], startedAt: NOW },
+        { order: 2, label: "A", classes: ["A"], riderNumbers: [10], startedAt: null },
+        { order: 3, label: "B", classes: ["B"], riderNumbers: [], startedAt: null },
+      ],
+    });
+    expect(next.rowStarts).toHaveLength(1);
+    expect(next.setup?.startRows.map((row) => row.order)).toEqual([1, 2, 3]);
+    expect(next.setup?.startRows[0]?.riderNumbers).toEqual([1]);
   });
 
   it("marks a phone revoked without deleting its punches", () => {

@@ -42,7 +42,6 @@ import {
   setPracticeMode,
   clearPracticePunches,
   setBeepOnSave,
-  riderLabel,
   setDoubleTapWindow,
   stationRole,
   voidLatestPunch,
@@ -66,6 +65,7 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [unknownPunch, setUnknownPunch] = useState<string | null>(null);
   const [doubleTap, setDoubleTap] = useState<string | null>(null);
   const [undoOpen, setUndoOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -266,6 +266,7 @@ export function App() {
     const entered = digitsRef.current;
     let savedLabel: string | null = null;
     let savedFlash: string | null = null;
+    let unknownNumber: string | null = null;
     let warned = false;
     let beep = false;
     setBusy(true);
@@ -276,31 +277,39 @@ export function App() {
           warned = decision.reason === "double_tap";
           return current;
         }
-        const rosterReady = (decision.state.roster?.version ?? 0) > 0;
-        savedLabel = !rosterReady
-          ? `${decision.punch.riderNumber} saved. The roster is not on this phone yet.`
-          : decision.unknown
-            ? `${decision.punch.riderNumber} is not on the roster. Saved anyway.`
-            : `${decision.punch.riderNumber} ${riderLabel(decision.state, decision.punch.riderNumber)}`;
         const rider = decision.state.roster?.riders.find(
           (entry) => entry.number === decision.punch.riderNumber,
         );
-        savedFlash = rider
-          ? `${decision.punch.riderNumber}\n${rider.name}\n${rider.class}\nSaved`
+        savedLabel = rider
+          ? `${decision.punch.riderNumber} ${rider.name} ${rider.class}`
           : decision.unknown
-            ? `${decision.punch.riderNumber}\nNot on roster\nSaved`
-            : `${decision.punch.riderNumber}\nSaved`;
+            ? `${decision.punch.riderNumber} is not on the roster. Saved anyway.`
+            : `${decision.punch.riderNumber} saved. The roster is not on this phone yet.`;
+        savedFlash = rider
+          ? `saved:${decision.punch.riderNumber}\n${rider.name}\n${rider.class}`
+          : null;
+        if (decision.unknown) unknownNumber = String(decision.punch.riderNumber);
         beep = decision.state.settings.beepOnSave;
         return decision.state;
       });
-      if (savedFlash) {
+      if (savedLabel) {
         setDigits("");
         setDoubleTap(null);
         setError(null);
         setNotice(savedLabel);
-        setFlash(savedFlash);
-        confirmSaved(beep);
-        window.setTimeout(() => setFlash(null), 250);
+        if (savedFlash) {
+          setUnknownPunch(null);
+          setFlash(savedFlash);
+          confirmSaved(beep);
+          window.setTimeout(() => setFlash(null), 2000);
+        } else if (unknownNumber) {
+          setFlash(null);
+          setUnknownPunch(unknownNumber);
+          confirmSaved(beep, "unknown");
+        } else {
+          setFlash(null);
+          confirmSaved(beep);
+        }
       } else if (warned) {
         setDoubleTap(entered);
       } else {
@@ -530,9 +539,9 @@ export function App() {
     setNotice("Recording is paused. Reset this phone, then pair again.");
   }
 
-  async function syncNow() {
+  async function syncNow(): Promise<boolean> {
     const current = stateRef.current;
-    if (!current) return;
+    if (!current) return false;
     setBusy(true);
     setError(null);
     try {
@@ -540,24 +549,41 @@ export function App() {
         deviceNow: new Date().toISOString(),
         batteryPercent: await readBattery(),
       });
-      await commit((current) => ({
-        ...current,
+      await commit((latest) => ({
+        ...latest,
+        punches: outcome.state.punches,
+        rowStarts: outcome.state.rowStarts,
+        riderStarts: outcome.state.riderStarts,
         roster: outcome.state.roster,
         setup: outcome.state.setup,
         lastSyncAt: outcome.state.lastSyncAt,
-        live: outcome.state.setup?.goLiveAllowed ? current.live : false,
+        pendingVoidIds: outcome.state.pendingVoidIds,
+        syncedIds: outcome.state.syncedIds,
+        live: outcome.state.setup?.goLiveAllowed ? latest.live : false,
       }));
       if (outcome.ok) setNotice(outcome.message);
       else setError(outcome.message);
+      return outcome.ok;
     } catch (caught) {
       setError(
         caught instanceof Error
           ? caught.message
           : "Can't reach the laptop. Punches stay on this phone.",
       );
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function syncThenReset() {
+    const ok = await syncNow();
+    const current = stateRef.current;
+    if (!ok || !current || !resetAllowed(current)) {
+      setError("Reset stays locked. Some times are still not on the laptop.");
+      return;
+    }
+    await resetPhone();
   }
 
   if (bootError) {
@@ -700,6 +726,7 @@ export function App() {
               onEraseWord={setEraseWord}
               onSync={() => void syncNow()}
               onReset={() => void resetPhone()}
+              onSyncThenReset={() => void syncThenReset()}
               onPrepareFullReset={() => void prepareFullReset()}
               onFullReset={() => void erasePhone()}
               onClose={closeReset}
@@ -715,6 +742,49 @@ export function App() {
                 );
               }}
             />
+          ) : null}
+          {state.setup ? (
+            <>
+              <h2>Roster</h2>
+              <Roster state={state} />
+              <h2>Sync</h2>
+              <p>
+                {state.lastSyncAt
+                  ? `Last sync ${new Date(state.lastSyncAt).toLocaleTimeString()}`
+                  : "This phone has not reached the laptop yet. Punches stay here."}
+              </p>
+              <DoubleTapField
+                seconds={state.settings.doubleTapWindowMs / 1000}
+                onChange={(seconds) => {
+                  void commit((current) =>
+                    setDoubleTapWindow(current, Math.round(seconds * 1000)),
+                  ).catch((caught) =>
+                    setError(
+                      caught instanceof Error
+                        ? caught.message
+                        : "Could not save that window.",
+                    ),
+                  );
+                }}
+              />
+              <button
+                type="button"
+                className="wide alt"
+                onClick={() => setUndoOpen(true)}
+              >
+                {state.setup.role === "start" ? "Undo last start" : "Undo last punch"}
+              </button>
+              <button
+                type="button"
+                className="wide alt"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setLeaveLiveOpen(true);
+                }}
+              >
+                Change station
+              </button>
+            </>
           ) : (
             <p className="muted">Find a laptop or enter its 6-digit code to pair.</p>
           )}
@@ -997,140 +1067,37 @@ export function App() {
             {offsetWarn ? " · clock needs review" : ""}
             {state.settings.practiceMode ? " · PRACTICE" : ""}
           </p>
-          <button
-            type="button"
-            className="wide"
-            disabled={busy}
-            onClick={() => void syncNow()}
-          >
-            {busy ? "Syncing…" : "Sync now"}
-          </button>
-          <button
-            type="button"
-            className="wide alt"
-            onClick={() =>
-              void commit((current) =>
-                setPracticeMode(current, !current.settings.practiceMode),
-              )
-            }
-          >
-            {state.settings.practiceMode ? "Leave practice" : "Practice"}
-          </button>
           {state.settings.practiceMode ? (
-            <p className="banner warn">
-              Practice. These punches are not scored or exported.
-            </p>
+            <p className="banner warn">Practice. These punches are not scored.</p>
           ) : null}
-          {panel === "punch" && stationRole(state) === "start" ? (
+          {stationRole(state) === "start" ? (
             <StartBoard
               state={state}
               digits={digits}
               disabled={busy}
-              onDigits={setDigits}
+              onDigits={(value) => {
+                setDigits(value);
+                setFlash(null);
+              }}
               onRow={(order) => void startRow(order, false)}
               onRider={() => void startRider(false)}
               onUndo={() => setUndoOpen(true)}
             />
-          ) : null}
-          {panel === "punch" && stationRole(state) !== "start" ? (
+          ) : (
             <section className="stack">
               {stationRole(state) === "finish" ? <h1>Finish</h1> : null}
               <Keypad
                 value={digits}
                 disabled={busy}
-                onChange={setDigits}
+                onChange={(value) => {
+                  setDigits(value);
+                  setFlash(null);
+                }}
                 onPunch={() => void punch(false)}
                 actionLabel={stationRole(state) === "finish" ? "Finish" : "Punch"}
               />
-              <button
-                type="button"
-                className="wide alt"
-                onClick={() => setUndoOpen(true)}
-              >
-                Undo last punch
-              </button>
             </section>
-          ) : null}
-          <button
-            type="button"
-            className="wide alt"
-            onClick={() => setLeaveLiveOpen(true)}
-          >
-            Change station
-          </button>
-          {panel === "roster" ? <Roster state={state} /> : null}
-          {panel === "sync" ? (
-            <section className="stack">
-              <button
-                type="button"
-                className="wide"
-                disabled={busy}
-                onClick={() => void syncNow()}
-              >
-                {busy ? "Syncing…" : "Sync with the laptop"}
-              </button>
-              <p>
-                {state.lastSyncAt
-                  ? `Last sync ${new Date(state.lastSyncAt).toLocaleTimeString()}`
-                  : "This phone has not reached the laptop yet. Punches stay here."}
-              </p>
-              <DoubleTapField
-                seconds={state.settings.doubleTapWindowMs / 1000}
-                onChange={(seconds) => {
-                  void commit((current) =>
-                    setDoubleTapWindow(current, Math.round(seconds * 1000)),
-                  ).catch((caught) =>
-                    setError(
-                      caught instanceof Error
-                        ? caught.message
-                        : "Could not save that window.",
-                    ),
-                  );
-                }}
-              />
-              <button
-                type="button"
-                className="wide alt"
-                onClick={() => {
-                  void commit((current) => endLive(current)).then(() =>
-                    setNotice("Recording is paused. Punches stay on this phone."),
-                  );
-                }}
-              >
-                Pause this check
-              </button>
-              <button
-                type="button"
-                className="wide alt"
-                onClick={() => setLeaveLiveOpen(true)}
-              >
-                Reset and pair again
-              </button>
-            </section>
-          ) : null}
-          <nav className="tabs" aria-label="Station">
-            <button
-              type="button"
-              className={panel === "punch" ? "tab active" : "tab"}
-              onClick={() => setPanel("punch")}
-            >
-              Punch
-            </button>
-            <button
-              type="button"
-              className={panel === "roster" ? "tab active" : "tab"}
-              onClick={() => setPanel("roster")}
-            >
-              Roster
-            </button>
-            <button
-              type="button"
-              className={panel === "sync" ? "tab active" : "tab"}
-              onClick={() => setPanel("sync")}
-            >
-              Sync
-            </button>
-          </nav>
+          )}
         </>
       ) : null}
 
@@ -1152,9 +1119,25 @@ export function App() {
         </button>
       </nav>
 
-      {flash ? (
-        <div className={flash.includes("Not on roster") ? "flash warn" : "flash"}>
-          {flash}
+      {flash?.startsWith("saved:") ? (
+        <div className="flash saved" aria-live="polite">
+          <p className="eyebrow">Saved</p>
+          <p>{flash.slice("saved:".length)}</p>
+        </div>
+      ) : null}
+      {unknownPunch ? (
+        <div className="dialog">
+          <div
+            className="card warn-card"
+            role="alertdialog"
+            aria-label="Not on the roster"
+          >
+            <h2>Not on the roster</h2>
+            <p>#{unknownPunch} was saved and will sync. It is not on this roster.</p>
+            <button type="button" className="wide" onClick={() => setUnknownPunch(null)}>
+              OK
+            </button>
+          </div>
         </div>
       ) : null}
       {doubleTap ? (
@@ -1182,9 +1165,12 @@ export function App() {
       ) : null}
       {navAsk ? (
         <div className="dialog">
-          <div className="card" role="alertdialog" aria-label="Recording stays on">
-            <h2>Recording stays on</h2>
-            <p>Back and Home do not stop recording.</p>
+          <div className="card" role="alertdialog" aria-label="Leave this station">
+            <h2>Leave this station?</h2>
+            <p>Recording stops. Punches and the pairing stay on this phone.</p>
+            <button type="button" className="wide alt" onClick={() => setNavAsk(false)}>
+              Stay
+            </button>
             <button
               type="button"
               className="wide"
@@ -1192,13 +1178,10 @@ export function App() {
                 const action = navAction.current;
                 navAction.current = null;
                 setNavAsk(false);
-                action?.();
+                void commit((current) => endLive(current)).then(() => action?.());
               }}
             >
-              Continue
-            </button>
-            <button type="button" className="wide alt" onClick={() => setNavAsk(false)}>
-              Stay here
+              Leave
             </button>
           </div>
         </div>

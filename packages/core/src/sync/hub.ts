@@ -78,6 +78,8 @@ export const discoveryRaceSchema = z.strictObject({
   raceId: z.string().min(1),
   raceName: z.string().min(1),
   stations: z.array(discoveryStationSchema),
+  /** Current start-row plan. Refreshed when race setup changes. */
+  startRows: z.array(startRowBriefSchema).optional(),
 });
 
 export type DiscoveryRace = z.infer<typeof discoveryRaceSchema>;
@@ -488,6 +490,15 @@ function expireRequests(hub: SyncHub, now: string): SyncHub {
   };
 }
 
+export function startRowsForDiscovery(
+  hub: SyncHub,
+  raceId: string,
+  role: string,
+): StartRowBrief[] {
+  if (role !== "start") return [];
+  return hub.discoveryRaces.find((race) => race.raceId === raceId)?.startRows ?? [];
+}
+
 function issuePairing(hub: SyncHub, request: PairRequest, now: string): SyncHub {
   const created = createPairing(hub, {
     hubUrl: request.hubUrl,
@@ -498,6 +509,7 @@ function issuePairing(hub: SyncHub, request: PairRequest, now: string): SyncHub 
     checkId: request.checkId,
     checkName: request.checkName,
     role: request.role,
+    startRows: startRowsForDiscovery(hub, request.raceId, request.role),
     now,
     secret: newPairingSecret(),
     pairingId: crypto.randomUUID(),
@@ -726,8 +738,13 @@ export function applyHello(
     rosterDeltas: deltasSince(hub, station.eventId, hello.rosterVersion),
     clockOffsetWarnMs: hub.settings.clockOffsetWarnMs,
     adminPinHash: hub.settings.adminPinHash,
+    startRows: startRowsForDiscovery(hub, station.raceId, station.role),
   });
-  return { hub: replaceStation(hub, next), status: 200, body: ack };
+  const refreshed = stationRecordSchema.parse({
+    ...next,
+    startRows: ack.startRows ?? next.startRows,
+  });
+  return { hub: replaceStation(hub, refreshed), status: 200, body: ack };
 }
 
 export function applyPunchPush(
@@ -801,11 +818,16 @@ export function applyPunchPush(
     reason: appVersion && !allowed ? "app_version_mismatch" : null,
     clockOffsetWarnMs: hub.settings.clockOffsetWarnMs,
     adminPinHash: hub.settings.adminPinHash,
+    startRows: startRowsForDiscovery(hub, station.raceId, station.role),
+  });
+  const refreshed = stationRecordSchema.parse({
+    ...next,
+    startRows: result.startRows ?? next.startRows,
   });
   return {
     hub: replaceStation(
       { ...hub, punches: merged.punches, rowStarts, riderStarts },
-      next,
+      refreshed,
     ),
     status: 200,
     body: result,

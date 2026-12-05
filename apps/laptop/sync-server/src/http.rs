@@ -70,19 +70,22 @@ pub fn discovery_beacon(name: &str, port: u16) -> serde_json::Value {
 }
 
 async fn health(State(hub): State<SharedHub>) -> Response {
-    let reply = hub.write().await.handle("GET", "/health", None, None, &now_iso());
+    let reply = hub
+        .write()
+        .await
+        .handle("GET", "/health", None, None, &now_iso());
     reply_response(reply)
 }
 
 async fn discover(State(hub): State<SharedHub>) -> Response {
-    let reply = hub.write().await.handle("GET", "/sync/discover", None, None, &now_iso());
+    let reply = hub
+        .write()
+        .await
+        .handle("GET", "/sync/discover", None, None, &now_iso());
     reply_response(reply)
 }
 
-async fn pair_request(
-    State(hub): State<SharedHub>,
-    body: Option<Json<Value>>,
-) -> Response {
+async fn pair_request(State(hub): State<SharedHub>, body: Option<Json<Value>>) -> Response {
     let mut hub = hub.write().await;
     let reply = hub.handle(
         "POST",
@@ -106,7 +109,11 @@ async fn pair_request_status(State(hub): State<SharedHub>, Path(id): Path<String
     reply_response(reply)
 }
 
-async fn pair(State(hub): State<SharedHub>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
+async fn pair(
+    State(hub): State<SharedHub>,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> Response {
     let mut hub = hub.write().await;
     let reply = hub.handle(
         "POST",
@@ -118,7 +125,11 @@ async fn pair(State(hub): State<SharedHub>, headers: HeaderMap, body: Option<Jso
     reply_response(reply)
 }
 
-async fn punches(State(hub): State<SharedHub>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
+async fn punches(
+    State(hub): State<SharedHub>,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> Response {
     let mut hub = hub.write().await;
     let reply = hub.handle(
         "POST",
@@ -132,7 +143,13 @@ async fn punches(State(hub): State<SharedHub>, headers: HeaderMap, body: Option<
 
 async fn roster(State(hub): State<SharedHub>, headers: HeaderMap, request: Request) -> Response {
     let mut hub = hub.write().await;
-    let reply = hub.handle("GET", &request.uri().to_string(), authorization(&headers), None, &now_iso());
+    let reply = hub.handle(
+        "GET",
+        &request.uri().to_string(),
+        authorization(&headers),
+        None,
+        &now_iso(),
+    );
     reply_response(reply)
 }
 
@@ -153,7 +170,10 @@ async fn station_apk(State(hub): State<SharedHub>) -> Response {
     match bytes {
         Some(apk) => (
             StatusCode::OK,
-            [(header::CONTENT_TYPE, "application/vnd.android.package-archive")],
+            [(
+                header::CONTENT_TYPE,
+                "application/vnd.android.package-archive",
+            )],
             apk,
         )
             .into_response(),
@@ -162,7 +182,9 @@ async fn station_apk(State(hub): State<SharedHub>) -> Response {
 }
 
 fn authorization(headers: &HeaderMap) -> Option<&str> {
-    headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok())
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
 }
 
 fn reply_response(reply: HttpReply) -> Response {
@@ -209,7 +231,12 @@ mod tests {
     async fn health_reports_the_hub_version() {
         let app = router(share(Hub::new("0.3.0")));
         let response = app
-            .oneshot(axum::http::Request::builder().uri("/health").body(Body::empty()).unwrap())
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -227,7 +254,10 @@ mod tests {
         assert_eq!(packet["name"], "Gnaw Bone");
     }
 
-    async fn call(app: Router, request: axum::http::Request<Body>) -> (StatusCode, serde_json::Value) {
+    async fn call(
+        app: Router,
+        request: axum::http::Request<Body>,
+    ) -> (StatusCode, serde_json::Value) {
         let response = app.oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -362,7 +392,13 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::ACCEPTED);
         let denied_id = second["requestId"].as_str().unwrap().to_string();
-        assert_eq!(hub.write().await.deny_request(&denied_id, &now_iso()).status, 200);
+        assert_eq!(
+            hub.write()
+                .await
+                .deny_request(&denied_id, &now_iso())
+                .status,
+            200
+        );
         let (status, denied) = call(
             app,
             axum::http::Request::builder()
@@ -373,6 +409,60 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(denied["message"], "The laptop denied this phone.");
+    }
+
+    #[tokio::test]
+    async fn code_pairing_a_start_phone_includes_the_row_plan() {
+        let hub = share(Hub::new("0.5.0"));
+        hub.write()
+            .await
+            .set_pairing_code("654321", "2099-01-01T00:00:00.000Z")
+            .unwrap();
+        hub.write().await.set_discovery(serde_json::json!([{
+            "eventId": "evt-1",
+            "eventName": "Gnaw Bone",
+            "raceId": "race-1",
+            "raceName": "Championship",
+            "stations": [{ "checkId": "start", "checkName": "Start", "role": "start" }],
+            "startRows": [{
+                "order": 1,
+                "label": "Pro",
+                "classes": ["Pro"],
+                "riderNumbers": [7, 1],
+                "startedAt": "2026-06-14T15:00:00.000Z"
+            }]
+        }]));
+        let app = router(hub);
+        let body = serde_json::json!({
+            "deviceId": "00000000-0000-4000-8000-0000000000d1",
+            "deviceName": "Pixel",
+            "hubUrl": "http://192.168.4.20:8788",
+            "eventId": "evt-1",
+            "eventName": "Gnaw Bone",
+            "raceId": "race-1",
+            "raceName": "Championship",
+            "checkId": "start",
+            "checkName": "Start",
+            "role": "start",
+            "code": "654321"
+        });
+        let (status, paired) = call(
+            app,
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/sync/pair-request")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{paired}");
+        assert_eq!(paired["pairing"]["startRows"][0]["order"], 1);
+        assert_eq!(
+            paired["pairing"]["startRows"][0]["riderNumbers"],
+            serde_json::json!([7, 1])
+        );
+        assert_eq!(paired["pairing"]["role"], "start");
     }
 
     #[tokio::test]
@@ -390,7 +480,10 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         assert_eq!(
-            response.headers().get("access-control-allow-origin").unwrap(),
+            response
+                .headers()
+                .get("access-control-allow-origin")
+                .unwrap(),
             "*"
         );
     }

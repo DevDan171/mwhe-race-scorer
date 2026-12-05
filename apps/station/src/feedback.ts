@@ -1,6 +1,9 @@
 /** A short buzz, and a quiet beep when the checker turned that on. */
-export function confirmSaved(beep: boolean): void {
-  navigator.vibrate?.(40);
+export function confirmSaved(
+  beep: boolean,
+  pattern: "saved" | "unknown" = "saved",
+): void {
+  navigator.vibrate?.(pattern === "unknown" ? [120, 60, 120, 60, 280] : [40]);
   if (!beep || typeof AudioContext === "undefined") return;
   const context = new AudioContext();
   const tone = context.createOscillator();
