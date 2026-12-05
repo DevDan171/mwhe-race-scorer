@@ -138,7 +138,7 @@ export function ResetScreen({
           <button
             type="button"
             className="wide alt"
-            disabled={busy}
+            disabled={busy || word.trim().toUpperCase() !== "RESET"}
             onClick={onSyncThenReset}
           >
             {busy ? "Syncing…" : "Sync, then reset"}

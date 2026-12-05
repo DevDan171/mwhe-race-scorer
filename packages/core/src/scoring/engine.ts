@@ -11,14 +11,10 @@ import type {
 import { resultsPayloadSchema } from "../schemas/results.js";
 import type { StartTime } from "../schemas/start-time.js";
 import { PROTEST_WINDOW_MINUTES, SCHEMA_VERSION } from "../version.js";
-import { multiLapCount } from "./end-mode.js";
+import { multiLapCount, requiredScoringPasses } from "./end-mode.js";
 import { assignLapPasses } from "./laps.js";
-import {
-  dedupeRiderStarts,
-  dedupeRowStarts,
-  riderClockFromTaps,
-  rowClockFromTaps,
-} from "./start-capture.js";
+import { placeLateStarters } from "./late-starter.js";
+import { dedupeRiderStarts, dedupeRowStarts, rowClockFromTaps } from "./start-capture.js";
 import { planStartOrder } from "./start-order.js";
 import { parseIsoMs, secondsBetween } from "./time.js";
 import {
@@ -66,12 +62,18 @@ export function scoreRace(input: ScoreRaceInput): ScoreRaceResult {
   }
   const timeLimitMinutes = course.length.mode === "time" ? course.length.minutes : null;
   const lapCount = multiLapCount(course.length);
+  const requiredPasses = requiredScoringPasses(course.length, course.checks.length);
   const disqualifications = resolveDisqualifications(parsed.disqualifications, warnings);
+  const endedAt = parsed.raceEndedAt ? Date.parse(parsed.raceEndedAt) : null;
   const punches = dedupePunches(
     parsed.punches.filter((punch) => !punch.practice),
     warnings,
   );
-  const punchesByRider = groupBy(punches, (punch) => punch.riderNumber);
+  const scoringPunches =
+    endedAt === null
+      ? punches
+      : punches.filter((punch) => punchInstantMs(punch) <= endedAt);
+  const punchesByRider = groupBy(scoringPunches, (punch) => punch.riderNumber);
   const penaltiesByRider = groupBy(parsed.penalties, (penalty) => penalty.riderNumber);
   const registered = new Map(
     parsed.race.registrations.map((registration) => [
@@ -79,6 +81,22 @@ export function scoreRace(input: ScoreRaceInput): ScoreRaceResult {
       registration,
     ]),
   );
+  const late = placeLateStarters({
+    rows: plan.rows.map((row) => ({
+      order: row.rowNumber,
+      label: row.label,
+      classes: row.classes,
+      riderNumbers: row.riders.map((rider) => rider.riderNumber),
+      startedAt: row.startedAt,
+    })),
+    rowStarts,
+    riderStarts,
+    rowGapSeconds: course.rowGapSeconds,
+    classOf: (riderNumber) => registered.get(riderNumber)?.class ?? null,
+  });
+  for (const [riderNumber, slot] of late) {
+    if (slot.startedAt) derivedStarts.set(riderNumber, slot.startedAt);
+  }
 
   const riderNumbers = new Set<number>([...registered.keys(), ...punchesByRider.keys()]);
   for (const riderNumber of disqualifications.keys()) {
@@ -93,16 +111,12 @@ export function scoreRace(input: ScoreRaceInput): ScoreRaceResult {
         registration: registered.get(riderNumber),
         punches: punchesByRider.get(riderNumber) ?? [],
         penalties: penaltiesByRider.get(riderNumber) ?? [],
-        start: startForRider(
-          riderNumber,
-          starts,
-          derivedStarts,
-          riderClockFromTaps(riderNumber, riderStarts)?.startedAt,
-        ),
+        start: startForRider(riderNumber, starts, derivedStarts),
         disqualification: disqualifications.get(riderNumber),
         checksById,
         timeLimitMinutes,
         lapCount,
+        requiredPasses,
         minPassGapMs: parsed.minPassGapMs,
         courseOrder: [...course.checks].sort((a, b) => a.order - b.order),
         warnings,
@@ -157,17 +171,9 @@ function startForRider(
   riderNumber: number,
   starts: Map<number, StartTime>,
   derivedStarts: Map<number, string>,
-  riderStartAt: string | undefined,
 ): StartTime | undefined {
   const explicit = starts.get(riderNumber);
   if (explicit) return explicit;
-  if (riderStartAt) {
-    return {
-      schemaVersion: SCHEMA_VERSION,
-      riderNumber,
-      startedAt: riderStartAt,
-    };
-  }
   const derived = derivedStarts.get(riderNumber);
   if (!derived) return undefined;
   return {
@@ -175,6 +181,10 @@ function startForRider(
     riderNumber,
     startedAt: derived,
   };
+}
+
+function punchInstantMs(punch: Punch): number {
+  return parseIsoMs(punch.correctedAt ?? punch.timestamp);
 }
 
 function warnDuplicateStarts(
@@ -264,6 +274,7 @@ interface ScoreRiderArgs {
   timeLimitMinutes: number | null;
   /** Set only when the race scores more than one lap. */
   lapCount: number | null;
+  requiredPasses: number | null;
   minPassGapMs: number;
   courseOrder: readonly Check[];
   warnings: ScoringWarning[];
@@ -320,7 +331,7 @@ function scoreRider(args: ScoreRiderArgs): ScoredRider {
 
   for (const punch of args.punches) {
     if (punch.voided) continue;
-    const timestampMs = parseIsoMs(punch.timestamp);
+    const timestampMs = punchInstantMs(punch);
     if (timestampMs < startMs) {
       args.warnings.push({
         code: "punch_before_start",
@@ -382,11 +393,11 @@ function scoreRider(args: ScoreRiderArgs): ScoredRider {
   const scoringChecks = checkResults.filter((check) => check.countsForScore).length;
   const elapsedMs = lastPunchMs === null ? null : lastPunchMs - startMs;
   const totalTimeMs = elapsedMs === null ? null : elapsedMs + penalty.totalSeconds * 1000;
-  const status: ResultStatus = args.disqualification
-    ? "DQ"
-    : scoringChecks === 0
-      ? "DNF"
-      : "finished";
+  const status = classifyStatus(
+    args.disqualification,
+    scoringChecks,
+    args.requiredPasses,
+  );
 
   return {
     totalTimeMs,
@@ -493,11 +504,11 @@ function scoreLapRider(
   }
   const elapsedMs = lastPunchMs === null ? null : lastPunchMs - startMs;
   const totalTimeMs = elapsedMs === null ? null : elapsedMs + penalty.totalSeconds * 1000;
-  const status: ResultStatus = args.disqualification
-    ? "DQ"
-    : scoringChecks === 0
-      ? "DNF"
-      : "finished";
+  const status = classifyStatus(
+    args.disqualification,
+    scoringChecks,
+    args.requiredPasses,
+  );
   return {
     totalTimeMs,
     lastPunchMs,
@@ -656,8 +667,21 @@ function compareRank(a: ScoredRider, b: ScoredRider): number {
   return a.row.number - b.row.number;
 }
 
+function classifyStatus(
+  disqualification: Disqualification | undefined,
+  scoringChecks: number,
+  requiredPasses: number | null,
+): ResultStatus {
+  if (disqualification) return "DQ";
+  if (scoringChecks === 0) return "DNF";
+  if (requiredPasses !== null && scoringChecks < requiredPasses) return "DNF";
+  return "finished";
+}
+
 function assignPositions(scored: ScoredRider[]): void {
-  const rankable = scored.filter((entry) => entry.row.status !== "DQ");
+  const rankable = scored.filter(
+    (entry) => entry.row.status !== "DQ" && !entry.row.unknown,
+  );
   rankable.sort(compareRank);
   rankable.forEach((entry, index) => {
     entry.row.positionOverall = index + 1;

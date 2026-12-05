@@ -29,6 +29,8 @@ export const pushPunchesMessageSchema = z.strictObject({
   riderStarts: z.array(riderStartSchema).optional(),
   unsyncedCount: z.number().int().nonnegative().optional(),
   deviceName: z.string().min(1).max(40).optional(),
+  /** Round-trip midpoint offset measured by the phone. */
+  measuredOffsetMs: z.number().int().optional(),
 });
 
 /**
@@ -178,6 +180,10 @@ export const stationHelloAckSchema = z.strictObject({
     .optional(),
   /** Latest start-row plan. Absent on an older laptop. */
   startRows: z.array(startRowBriefSchema).optional(),
+  raceEndedAt: isoTimestampSchema.nullable().optional(),
+  raceStartedAt: isoTimestampSchema.nullable().optional(),
+  timeLimitMinutes: z.number().int().positive().nullable().optional(),
+  rowGapSeconds: z.number().int().nonnegative().optional(),
 });
 
 export const syncResultSchema = z.strictObject({
@@ -199,6 +205,11 @@ export const syncResultSchema = z.strictObject({
     .nullable()
     .optional(),
   startRows: z.array(startRowBriefSchema).optional(),
+  raceEndedAt: isoTimestampSchema.nullable().optional(),
+  raceStartedAt: isoTimestampSchema.nullable().optional(),
+  timeLimitMinutes: z.number().int().positive().nullable().optional(),
+  rowGapSeconds: z.number().int().nonnegative().optional(),
+  acceptedStarts: z.number().int().nonnegative().optional(),
 });
 
 export const rosterSyncSchema = z.strictObject({

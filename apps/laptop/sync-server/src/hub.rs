@@ -64,6 +64,8 @@ pub struct RowStart {
     pub uuid: String,
     pub row: i64,
     pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrected_at: Option<String>,
     pub created_at: String,
     pub voided: bool,
     pub device_id: String,
@@ -84,6 +86,8 @@ pub struct RiderStart {
     pub uuid: String,
     pub rider_number: i64,
     pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrected_at: Option<String>,
     pub created_at: String,
     pub voided: bool,
     pub device_id: String,
@@ -95,6 +99,8 @@ pub struct RiderStart {
     pub clock_offset_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_number: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_row: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +120,8 @@ pub struct Punch {
     pub device_id: String,
     pub rider_number: i64,
     pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrected_at: Option<String>,
     pub created_at: String,
     pub voided: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +174,7 @@ pub struct Hub {
     pub pairing_code_expires: Option<String>,
     pub admin_pin_hash: Option<String>,
     pub discovery_races: Value,
+    pub race_ended_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +195,7 @@ pub struct Snapshot {
     pub manual_starts: Vec<ManualStart>,
     pub listening_urls: Vec<String>,
     pub hub_version: String,
+    pub race_ended_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -257,7 +267,16 @@ impl Hub {
             pairing_code_expires: None,
             admin_pin_hash: None,
             discovery_races: json!([]),
+            race_ended_at: None,
         }
+    }
+
+    pub fn end_race(&mut self, at: &str) {
+        self.race_ended_at = Some(at.to_string());
+    }
+
+    pub fn reopen_race(&mut self) {
+        self.race_ended_at = None;
     }
 
     /// Keep the signed station APK that matches this laptop, after the checksum matches.
@@ -327,6 +346,7 @@ impl Hub {
             manual_starts: self.manual_starts.clone(),
             listening_urls: urls.to_vec(),
             hub_version: self.hub_version.clone(),
+            race_ended_at: self.race_ended_at.clone(),
         }
     }
 
@@ -918,6 +938,10 @@ impl Hub {
                 "clockOffsetWarnMs": self.settings_warn_ms,
                 "adminPinHash": self.admin_pin_hash,
                 "startRows": planned,
+                "raceEndedAt": self.race_ended_at,
+                "raceStartedAt": self.earliest_start(),
+                "timeLimitMinutes": self.time_limit(&race_id),
+                "rowGapSeconds": self.row_gap(&race_id),
             }),
         }
     }
@@ -976,6 +1000,20 @@ impl Hub {
         }
         let (punches, accepted, duplicates, voids_applied) =
             merge_counts(&self.punches, &message.punches);
+        let known_rows: std::collections::HashSet<_> =
+            self.row_starts.iter().map(|start| start.uuid.clone()).collect();
+        let known_riders: std::collections::HashSet<_> =
+            self.rider_starts.iter().map(|start| start.uuid.clone()).collect();
+        let new_starts = message
+            .row_starts
+            .iter()
+            .filter(|start| !known_rows.contains(&start.uuid))
+            .count()
+            + message
+                .rider_starts
+                .iter()
+                .filter(|start| !known_riders.contains(&start.uuid))
+                .count();
         self.punches = punches;
         self.row_starts = merge_row_starts(self.row_starts.clone(), &message.row_starts);
         self.rider_starts = merge_rider_starts(self.rider_starts.clone(), &message.rider_starts);
@@ -1012,7 +1050,9 @@ impl Hub {
         if message.battery_percent.is_some() {
             station.battery_percent = message.battery_percent;
         }
-        if message.device_now.is_some() {
+        if let Some(measured) = message.measured_offset_ms {
+            station.clock_offset_ms = Some(measured);
+        } else if message.device_now.is_some() {
             station.clock_offset_ms = Some(offset);
         }
         station.last_sync_at = Some(now.to_string());
@@ -1043,8 +1083,40 @@ impl Hub {
                 "clockOffsetWarnMs": self.settings_warn_ms,
                 "adminPinHash": self.admin_pin_hash,
                 "startRows": planned,
+                "raceEndedAt": self.race_ended_at,
+                "raceStartedAt": self.earliest_start(),
+                "timeLimitMinutes": self.time_limit(&race_id),
+                "rowGapSeconds": self.row_gap(&race_id),
+                "acceptedStarts": new_starts,
             }),
         }
+    }
+
+    fn earliest_start(&self) -> Option<String> {
+        self.row_starts
+            .iter()
+            .filter(|start| !start.voided)
+            .map(|start| start.corrected_at.clone().unwrap_or_else(|| start.timestamp.clone()))
+            .min()
+    }
+
+    fn time_limit(&self, race_id: &str) -> Value {
+        self.discovery_field(race_id, "timeLimitMinutes")
+    }
+
+    fn row_gap(&self, race_id: &str) -> Value {
+        self.discovery_field(race_id, "rowGapSeconds")
+    }
+
+    fn discovery_field(&self, race_id: &str, field: &str) -> Value {
+        let Some(races) = self.discovery_races.as_array() else {
+            return Value::Null;
+        };
+        races
+            .iter()
+            .find(|race| race.get("raceId").and_then(Value::as_str) == Some(race_id))
+            .and_then(|race| race.get(field).cloned())
+            .unwrap_or(Value::Null)
     }
 
     fn planned_rows(&self, race_id: &str, role: &str) -> Vec<StartRowBrief> {
@@ -1155,6 +1227,8 @@ struct Push {
     unsynced_count: Option<i64>,
     #[serde(default)]
     device_name: Option<String>,
+    #[serde(default)]
+    measured_offset_ms: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -1548,6 +1622,7 @@ fn assemble_frames(frames: &[QrFrame]) -> Result<Vec<Punch>, String> {
                 device_id: frame.device_id.clone(),
                 rider_number: punch.rider_number,
                 timestamp: punch.timestamp.clone(),
+                corrected_at: None,
                 created_at: punch.created_at.clone(),
                 voided: punch.voided,
                 event_id: Some(frame.event_id.clone()),
@@ -1692,6 +1767,18 @@ mod tests {
         assert_eq!(reply.status, 401);
         let body = reply.body.to_string();
         assert!(!body.contains(secret()));
+    }
+
+    #[test]
+    fn ending_the_race_is_on_the_snapshot_until_it_reopens() {
+        let mut hub = Hub::new("0.5.0");
+        hub.end_race("2026-06-14T16:00:00.000Z");
+        assert_eq!(
+            hub.snapshot(&[]).race_ended_at.as_deref(),
+            Some("2026-06-14T16:00:00.000Z")
+        );
+        hub.reopen_race();
+        assert!(hub.snapshot(&[]).race_ended_at.is_none());
     }
 
     #[test]

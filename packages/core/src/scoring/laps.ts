@@ -52,6 +52,10 @@ export function assignLapPasses(args: {
       });
       continue;
     }
+    if (index < nextIndex) {
+      lap += 1;
+      nextIndex = 0;
+    }
     if (lap > args.lapCount) {
       passes.push({
         punch: hit.punch,

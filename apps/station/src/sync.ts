@@ -1,5 +1,6 @@
 import {
   STATION_REVOKED_MESSAGE,
+  roundTripOffsetMs,
   stationHelloAckSchema,
   syncErrorSchema,
   syncResultSchema,
@@ -37,6 +38,7 @@ export async function syncWithHub(
   }
   const fetchImpl = input.fetchImpl ?? fetch;
   try {
+    const sentAt = new Date().toISOString();
     const hello = await postJson(
       fetchImpl,
       `${setup.hubUrl}/sync/pair`,
@@ -57,7 +59,9 @@ export async function syncWithHub(
     );
     if (!hello.ok) return refused(state, hello);
     const ack = stationHelloAckSchema.parse(hello.body);
-    let next = applyHelloAck(state, ack);
+    const receivedAt = new Date().toISOString();
+    const offset = roundTripOffsetMs(sentAt, receivedAt, ack.laptopNow);
+    let next = applyHelloAck(state, { ...ack, clockOffsetMs: offset });
     const pushed = await postJson(
       fetchImpl,
       `${setup.hubUrl}/sync/punches`,
@@ -75,7 +79,8 @@ export async function syncWithHub(
         batteryPercent: input.batteryPercent,
         rosterVersion: emptyRosterVersion(next),
         punches: next.punches,
-        unsyncedCount: unsyncedCount(next),
+        unsyncedCount: 0,
+        measuredOffsetMs: offset,
         ...(next.rowStarts.length > 0 ? { rowStarts: next.rowStarts } : {}),
         ...(next.riderStarts.length > 0 ? { riderStarts: next.riderStarts } : {}),
       },
@@ -115,7 +120,9 @@ function syncMessage(
     Math.abs(offset) >= result.clockOffsetWarnMs
       ? ` Clock is off by ${(Math.abs(offset) / 1000).toFixed(1)} s.`
       : "";
-  const count = result.accepted === 1 ? "1 new punch" : `${result.accepted} new punches`;
+  const starts = result.acceptedStarts ?? 0;
+  const times = result.accepted + starts;
+  const count = times === 1 ? "1 new time" : `${times} new times`;
   const version = state.roster?.version ?? 0;
   const fresh = ack.rosterDeltas.length + result.rosterDeltas.length > 0;
   const roster = fresh ? `Roster v${version}` : `Roster up to date (v${version})`;

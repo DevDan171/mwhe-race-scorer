@@ -18,3 +18,18 @@ export function multiLapCount(length: RaceLength): number | null {
     return length.laps;
   return null;
 }
+
+/**
+ * Passes required for a classified finish. Null when the race has neither a
+ * lap count nor a time limit, so any scored pass still finishes.
+ */
+export function requiredScoringPasses(
+  length: RaceLength,
+  checkCount: number,
+): number | null {
+  if (checkCount <= 0) return null;
+  if (length.mode === "laps" && length.laps !== null && length.laps > 0) {
+    return length.laps * checkCount;
+  }
+  return null;
+}

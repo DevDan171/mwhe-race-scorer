@@ -4,6 +4,7 @@ import {
   assignRiderToRow,
   clearRiderRow,
   removeStartRow,
+  planStartOrder,
   raceEndWarning,
   rowPlannedStart,
   setPlannedStart,
@@ -56,10 +57,11 @@ export function RaceSetup() {
   }
 
   function ridersOn(order: number) {
+    const plan = planStartOrder(race, state.race.registrations);
+    const row = plan.rows.find((entry) => entry.rowNumber === order);
+    const numbers = new Set(row?.riders.map((rider) => rider.riderNumber) ?? []);
     return state.race.registrations.filter((registration) =>
-      registration.assignedRows.some(
-        (assignment) => assignment.raceId === race.id && assignment.row === order,
-      ),
+      numbers.has(registration.riderNumber),
     );
   }
 

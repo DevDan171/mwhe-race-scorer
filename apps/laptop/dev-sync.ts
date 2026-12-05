@@ -199,6 +199,12 @@ async function dispatch(
   if (path === "/__mwhe/pair-deny") {
     return { status: 200, body: host.denyPair(String(body.requestId ?? "")) };
   }
+  if (path === "/__mwhe/end-race") {
+    return { status: 200, body: host.endRace(String(body.endedAt ?? "")) };
+  }
+  if (path === "/__mwhe/reopen-race") {
+    return { status: 200, body: host.reopenRace() };
+  }
   if (path === "/__mwhe/clear-practice") {
     return { status: 200, body: host.clearPractice() };
   }
