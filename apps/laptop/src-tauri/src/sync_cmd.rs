@@ -64,7 +64,7 @@ async fn ensure(state: &SyncApp) -> Result<RunningHandle, String> {
             });
         }
     }
-    let hub = share(Hub::new("0.4.0"));
+    let hub = share(Hub::new("0.5.0"));
     listen(hub.clone(), SYNC_PORT)
         .await
         .map_err(|err| format!("Could not listen for phones on port {SYNC_PORT}: {err}"))?;

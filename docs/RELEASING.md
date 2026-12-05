@@ -86,7 +86,7 @@ A signed release also publishes `station-update.json` next to the APK. It is thr
 
 Pull requests upload the APK as the artifact `mwhe-station-android`. That artifact is a debug build unless the four secrets are set on the repository.
 
-The laptop package and the station package are both `0.4.0` in this tree. Bump them together before you tag. A phone whose version does not match the laptop is refused at go-live.
+The laptop package and the station package are both `0.5.0` in this tree. Bump them together before you tag. A phone whose version does not match the laptop is refused at go-live.
 
 Phones that still have the 0.3.0 test build must be uninstalled once before the signed 0.4.0 APK will install. After that, the phone can update itself. It asks only when it is not recording. The person holding the phone taps Install. Nothing installs by itself. Android checks that the new file is signed with the same key as the app already on the phone.
 
