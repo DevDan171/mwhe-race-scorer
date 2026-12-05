@@ -83,7 +83,7 @@ export async function syncWithHub(
     if (!pushed.ok) return refused(next, pushed);
     const result = syncResultSchema.parse(pushed.body);
     next = applySyncResult(next, result);
-    return { ok: true, state: next, message: syncMessage(ack, result) };
+    return { ok: true, state: next, message: syncMessage(next, ack, result) };
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Could not reach the laptop.";
@@ -102,7 +102,11 @@ export async function syncWithHub(
   }
 }
 
-function syncMessage(ack: StationHelloAck, result: SyncResult): string {
+function syncMessage(
+  state: StationState,
+  ack: StationHelloAck,
+  result: SyncResult,
+): string {
   if (!result.goLiveAllowed) {
     return `Synced ${result.accepted} new punches. This phone's version does not match the laptop, so it cannot go live.`;
   }
@@ -112,7 +116,10 @@ function syncMessage(ack: StationHelloAck, result: SyncResult): string {
       ? ` Clock is off by ${(Math.abs(offset) / 1000).toFixed(1)} s.`
       : "";
   const count = result.accepted === 1 ? "1 new punch" : `${result.accepted} new punches`;
-  return `Synced ${count}. Roster v${ack.rosterDeltas.at(-1)?.version ?? "current"}.${clock}`;
+  const version = state.roster?.version ?? 0;
+  const fresh = ack.rosterDeltas.length + result.rosterDeltas.length > 0;
+  const roster = fresh ? `Roster v${version}` : `Roster up to date (v${version})`;
+  return `Synced ${count}. ${roster}.${clock}`;
 }
 
 function refused(

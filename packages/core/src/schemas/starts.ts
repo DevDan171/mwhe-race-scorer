@@ -8,11 +8,17 @@ export const stationRoleSchema = z.enum(["start", "check", "finish"]);
 
 export type StationRole = z.infer<typeof stationRoleSchema>;
 
-/** Start-row label sent to a phone. No rider PII. */
+/**
+ * Start-row plan sent to a phone. Rider numbers and class only.
+ * Names stay on the laptop.
+ */
 export const startRowBriefSchema = z.strictObject({
   order: z.number().int().positive(),
   label: z.string().min(1),
   classes: z.array(riderClassSchema).min(1),
+  riderNumbers: z.array(riderNumberSchema).default([]),
+  /** When this row is scheduled to leave. Null until the race has a planned start. */
+  startedAt: isoTimestampSchema.nullable().default(null),
 });
 
 export type StartRowBrief = z.infer<typeof startRowBriefSchema>;

@@ -4,6 +4,7 @@ import { encodeCheckpointQr } from "./qr.js";
 import { adminPinOk, hashAdminPin } from "./pin.js";
 import {
   approvePairRequest,
+  applyHello,
   denyPairRequest,
   emptySyncHub,
   handleSyncRequest,
@@ -104,6 +105,94 @@ describe("pairing without a QR code", () => {
       races: [{ raceName: "Goblin Sunday" }],
     });
     expect(JSON.stringify(result.response.body)).not.toMatch(/[0-9a-f]{64}/);
+  });
+});
+
+describe("start row plan", () => {
+  const rows = [
+    {
+      order: 1,
+      label: "Pro",
+      classes: ["Pro" as const],
+      riderNumbers: [1],
+      startedAt: "2026-06-14T15:00:00.000Z",
+    },
+  ];
+
+  function armed() {
+    return setDiscoveryRaces(
+      setPairingCode(emptySyncHub("0.5.0"), "246810", "2026-06-14T15:10:00.000Z"),
+      [
+        {
+          eventId: "evt-2",
+          eventName: "Goblin",
+          raceId: "race-goblin",
+          raceName: "Goblin Sunday",
+          stations: [{ checkId: "start", checkName: "Start", role: "start" }],
+          startRows: rows,
+        },
+      ],
+    );
+  }
+
+  it("includes the row plan when a start phone pairs with the code", () => {
+    const paired = submitPairRequest(
+      armed(),
+      { ...ask, role: "start", checkId: "start", checkName: "Start", code: "246810" },
+      NOW,
+    );
+    expect(paired.status).toBe(200);
+    expect(paired.hub.stations[0]?.startRows).toEqual(rows);
+    expect(paired.hub.stations[0]?.role).toBe("start");
+  });
+
+  it("refreshes the plan on hello without dropping rows the phone already has", () => {
+    const paired = submitPairRequest(
+      armed(),
+      { ...ask, role: "start", checkId: "start", checkName: "Start", code: "246810" },
+      NOW,
+    );
+    const secret = paired.hub.stations[0]?.pairingSecret ?? "";
+    const refreshed = setDiscoveryRaces(paired.hub, [
+      {
+        eventId: "evt-2",
+        eventName: "Goblin",
+        raceId: "race-goblin",
+        raceName: "Goblin Sunday",
+        stations: [{ checkId: "start", checkName: "Start", role: "start" }],
+        startRows: [
+          ...rows,
+          {
+            order: 2,
+            label: "A",
+            classes: ["A"],
+            riderNumbers: [10],
+            startedAt: null,
+          },
+        ],
+      },
+    ]);
+    const hello = applyHello(
+      refreshed,
+      secret,
+      {
+        schemaVersion: 1,
+        type: "station_hello",
+        deviceId: DEVICE,
+        eventId: "evt-2",
+        raceId: "race-goblin",
+        checkId: "start",
+        appVersion: "0.5.0",
+        deviceNow: LATER,
+        rosterVersion: 0,
+      },
+      LATER,
+    );
+    expect(hello.status).toBe(200);
+    expect(hello.body).toMatchObject({
+      startRows: [rows[0], { order: 2, label: "A", riderNumbers: [10] }],
+    });
+    expect(hello.hub.stations[0]?.startRows).toHaveLength(2);
   });
 });
 

@@ -11,6 +11,7 @@ export function ResetScreen({
   onEraseWord,
   onSync,
   onReset,
+  onSyncThenReset,
   onPrepareFullReset,
   onFullReset,
   onClose,
@@ -32,6 +33,7 @@ export function ResetScreen({
   onPin: (value: string) => void;
   onSync: () => void;
   onReset: () => void;
+  onSyncThenReset: () => void;
   onPrepareFullReset: () => void;
   onFullReset: () => void;
   onClose: () => void;
@@ -128,6 +130,21 @@ export function ResetScreen({
       >
         {waiting > 0 ? "Reset stays locked" : "Reset this phone"}
       </button>
+      {waiting > 0 ? (
+        <>
+          <p className="banner warn">
+            {waiting === 1 ? "1 time is" : `${waiting} times are`} not on the laptop yet.
+          </p>
+          <button
+            type="button"
+            className="wide alt"
+            disabled={busy}
+            onClick={onSyncThenReset}
+          >
+            {busy ? "Syncing…" : "Sync, then reset"}
+          </button>
+        </>
+      ) : null}
       <h2>Full reset</h2>
       <p>
         Use this when the laptop is gone or this phone has to move to another race. It

@@ -176,6 +176,8 @@ export const stationHelloAckSchema = z.strictObject({
     .regex(/^[0-9a-f]{64}$/)
     .nullable()
     .optional(),
+  /** Latest start-row plan. Absent on an older laptop. */
+  startRows: z.array(startRowBriefSchema).optional(),
 });
 
 export const syncResultSchema = z.strictObject({
@@ -196,6 +198,7 @@ export const syncResultSchema = z.strictObject({
     .regex(/^[0-9a-f]{64}$/)
     .nullable()
     .optional(),
+  startRows: z.array(startRowBriefSchema).optional(),
 });
 
 export const rosterSyncSchema = z.strictObject({

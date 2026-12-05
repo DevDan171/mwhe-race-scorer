@@ -356,6 +356,7 @@ export {
 } from "./scoring/start-capture.js";
 export {
   planStartOrder,
+  startRowsForPhone,
   rowStartedAt,
   type PlannedRider,
   type PlannedRow,

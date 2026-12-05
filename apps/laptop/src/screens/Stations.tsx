@@ -2,6 +2,7 @@ import {
   clockOffsetWarning,
   formatClockOffset,
   primaryRace,
+  startRowsForPhone,
   worstClockOffset,
 } from "@mwhe/core";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -37,9 +38,13 @@ export function Stations() {
     [view, eventId],
   );
   const published = useRef(false);
+  const planKey = state
+    ? JSON.stringify(
+        startRowsForPhone(primaryRace(state.race.races), state.race.registrations),
+      )
+    : "";
   useEffect(() => {
-    if (!sync.ready || !state || published.current) return;
-    published.current = true;
+    if (!sync.ready || !state) return;
     const current = primaryRace(state.race.races);
     const checks = [...current.checks].sort((a, b) => a.order - b.order);
     const finish = checks.at(-1);
@@ -56,8 +61,6 @@ export function Stations() {
         ? [{ checkId: finish.id, checkName: finish.name, role: "finish" as const }]
         : []),
     ];
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setPairDigits(code);
     void sync.setDiscovery([
       {
         eventId: state.race.event.id,
@@ -65,10 +68,16 @@ export function Stations() {
         raceId: current.id,
         raceName: current.name,
         stations: listed,
+        startRows: startRowsForPhone(current, state.race.registrations),
       },
     ]);
-    void sync.setPairingCode(code, new Date(Date.now() + 10 * 60 * 1000).toISOString());
-  }, [sync, state]);
+    if (!published.current) {
+      published.current = true;
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      setPairDigits(code);
+      void sync.setPairingCode(code, new Date(Date.now() + 10 * 60 * 1000).toISOString());
+    }
+  }, [sync, state, planKey]);
 
   if (!state) {
     return (

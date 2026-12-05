@@ -1,5 +1,6 @@
 import type { RiderClass } from "../classes.js";
 import type { EventRegistration, Race } from "../schemas/race-package.js";
+import type { StartRowBrief } from "../schemas/starts.js";
 
 /**
  * Who leaves on each start row, and when that row's clock starts.
@@ -53,6 +54,20 @@ export interface StartRowWarning {
 export interface StartPlan {
   rows: PlannedRow[];
   warnings: StartRowWarning[];
+}
+
+/** Phone copy of the row plan. Numbers and class only, no rider names. */
+export function startRowsForPhone(
+  race: Race,
+  registrations: readonly EventRegistration[],
+): StartRowBrief[] {
+  return planStartOrder(race, registrations).rows.map((row) => ({
+    order: row.rowNumber,
+    label: row.label,
+    classes: [...row.classes],
+    riderNumbers: row.riders.map((rider) => rider.riderNumber),
+    startedAt: row.startedAt,
+  }));
 }
 
 export function planStartOrder(
