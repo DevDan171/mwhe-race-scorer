@@ -65,6 +65,6 @@ The laptop signs in with a MidwestHardEnduro.com email and password, or with Goo
 
 ## Phase 2 status
 
-Done: the laptop hub from Phase 1, plus checkpoint phones. A phone locks to one check, saves punches on the device, and syncs them to the laptop over the travel router. Out of range, the phone and the laptop exchange QR codes. Rider contact fields stay on the laptop.
+Done: the laptop hub from Phase 1, plus checkpoint phones. A phone locks to one check, saves punches on the device, and syncs them to the laptop over the travel router. Pair with Find laptops or the 6-digit code. Rider contact fields stay on the laptop.
 
 The Windows installer and the Android APK are built on pull requests and published from the same version tag. Install steps for Windows are in [docs/install-windows.md](docs/install-windows.md). Race-day steps for the phones are in [docs/station-guide.md](docs/station-guide.md). Cutting a release, updater keys, the Android keystore, and Azure signing are in [docs/RELEASING.md](docs/RELEASING.md). Ubuntu CI typechecks and builds the web bundles and tests the sync server. It does not compile the Tauri window. Paste the files in [docs/base44/](docs/base44/) into Base44. `laptopExchangeCode` is unchanged. The live site sign-in has not been tried against MidwestHardEnduro.com yet. The mock covers the same calls.

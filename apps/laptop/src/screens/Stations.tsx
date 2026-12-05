@@ -3,14 +3,11 @@ import {
   formatClockOffset,
   primaryRace,
   worstClockOffset,
-  type StationPairing,
-  type StationRole,
 } from "@mwhe/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatWhen } from "../format";
 import { messageOf } from "../message";
-import { QrImage } from "../sync/qr-image";
 import { useSync } from "../sync/provider";
 import { useHub } from "../use-hub";
 import { Banner, Field } from "../ui";
@@ -19,17 +16,6 @@ export function Stations() {
   const hub = useHub();
   const sync = useSync();
   const [error, setError] = useState<string | null>(null);
-  const [pairing, setPairing] = useState<StationPairing | null>(null);
-  const [raceId, setRaceId] = useState("");
-  const [checkId, setCheckId] = useState("");
-  const [role, setRole] = useState<StationRole>("check");
-  const [hubUrl, setHubUrl] = useState("");
-  const [importText, setImportText] = useState("");
-  const [scanned, setScanned] = useState<string[]>([]);
-  const [rosterFor, setRosterFor] = useState<string | null>(null);
-  const [since, setSince] = useState(0);
-  const [rosterCodes, setRosterCodes] = useState<string[]>([]);
-  const [rosterIndex, setRosterIndex] = useState(0);
   const [warnSeconds, setWarnSeconds] = useState("2");
   const [forgetFor, setForgetFor] = useState<string | null>(null);
   const [forgetWord, setForgetWord] = useState("");
@@ -93,13 +79,7 @@ export function Stations() {
     );
   }
 
-  const race =
-    state.race.races.find(
-      (entry) => entry.id === (raceId || primaryRace(state.race.races).id),
-    ) ?? primaryRace(state.race.races);
   const urls = view?.listeningUrls ?? [];
-  const selectedUrl =
-    hubUrl || urls.find((url) => !url.includes("127.0.0.1")) || urls[0] || "";
   const threshold = view?.settings.clockOffsetWarnMs ?? 2000;
 
   async function run(work: () => Promise<void>) {
@@ -117,8 +97,9 @@ export function Stations() {
         <div>
           <h1>Stations · {state.race.event.name}</h1>
           <p className="lede">
-            Pair each phone to one check. The phone pushes punches. This laptop sends
-            roster changes back. A phone on a different app version cannot go live.
+            Pair each phone from Find laptops, or with this address and the 6-digit code.
+            Approve or deny a phone that does not use the code. A phone on a different app
+            version cannot go live.
           </p>
         </div>
       </header>
@@ -160,7 +141,19 @@ export function Stations() {
           installer adds those rules when Windows allows it.
         </p>
         {pairDigits ? (
-          <p style={{ fontSize: 48, letterSpacing: 8, margin: "12px 0" }}>{pairDigits}</p>
+          <p>
+            6-digit code
+            <span
+              style={{
+                display: "block",
+                fontSize: 48,
+                letterSpacing: 8,
+                margin: "12px 0",
+              }}
+            >
+              {pairDigits}
+            </span>
+          </p>
         ) : null}
         {(view?.pairRequests ?? [])
           .filter((request) => request.status === "pending")
@@ -227,112 +220,6 @@ export function Stations() {
         >
           Save clock warning
         </button>
-      </section>
-
-      <section className="card" style={{ padding: 16 }}>
-        <h2>Pair a phone</h2>
-        <div className="row">
-          <Field label="Race">
-            <select value={race.id} onChange={(event) => setRaceId(event.target.value)}>
-              {state.race.races.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Station">
-            <select
-              value={role}
-              onChange={(event) => {
-                const next = event.target.value;
-                setRole(next === "start" || next === "finish" ? next : "check");
-              }}
-            >
-              <option value="start">Start</option>
-              <option value="check">Check</option>
-              <option value="finish">Finish</option>
-            </select>
-          </Field>
-          {role === "check" ? (
-            <Field label="Check">
-              <select
-                value={checkId || race.checks[0]?.id || ""}
-                onChange={(event) => setCheckId(event.target.value)}
-              >
-                {race.checks.map((check) => (
-                  <option key={check.id} value={check.id}>
-                    {check.order}. {check.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          ) : null}
-          {urls.length > 1 ? (
-            <Field label="Address on the QR code">
-              <select
-                value={selectedUrl}
-                onChange={(event) => setHubUrl(event.target.value)}
-              >
-                {urls.map((url) => (
-                  <option key={url} value={url}>
-                    {url}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          ) : null}
-        </div>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={!selectedUrl || !sync.ready}
-          onClick={() =>
-            void run(async () => {
-              const finish = [...race.checks].sort((a, b) => a.order - b.order).at(-1);
-              const check =
-                role === "start"
-                  ? { id: "start", name: "Start" }
-                  : role === "finish"
-                    ? finish
-                    : race.checks.find(
-                        (entry) => entry.id === (checkId || race.checks[0]?.id),
-                      );
-              if (!check) throw new Error("Pick a check.");
-              const payload = await sync.createPairing({
-                hubUrl: selectedUrl,
-                eventId: state.race.event.id,
-                eventName: state.race.event.name,
-                raceId: race.id,
-                raceName: race.name,
-                checkId: check.id,
-                checkName: check.name,
-                role,
-                startRows:
-                  role === "start"
-                    ? race.startRows.map((row) => ({
-                        order: row.order,
-                        label: row.label,
-                        classes: row.classes,
-                      }))
-                    : [],
-              });
-              setPairing(payload);
-            })
-          }
-        >
-          Show pairing code
-        </button>
-        {pairing ? (
-          <div className="stack">
-            <p>
-              {pairing.checkName} · {pairing.raceName}. One phone scans this code. The
-              code is the password for that phone.
-            </p>
-            <QrImage text={JSON.stringify(pairing)} label="Station pairing code" />
-            <textarea readOnly value={JSON.stringify(pairing)} rows={4} />
-          </div>
-        ) : null}
       </section>
 
       <div className="table-wrap">
@@ -405,17 +292,6 @@ export function Stations() {
                     </td>
                     <td>
                       {station.revoked ? <div className="tag bad">Forgotten</div> : null}
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => {
-                          setRosterFor(station.pairingId);
-                          setSince(station.rosterVersion);
-                          setRosterCodes([]);
-                        }}
-                      >
-                        Roster code
-                      </button>
                       {station.revoked ? null : forgetFor === station.pairingId ? (
                         <form
                           onSubmit={(event) => {
@@ -423,18 +299,6 @@ export function Stations() {
                             if (forgetWord.trim() !== "FORGET") return;
                             void run(async () => {
                               await sync.forgetStation(station.pairingId);
-                              const payload = await sync.createPairing({
-                                hubUrl: station.hubUrl,
-                                eventId: station.eventId,
-                                eventName: station.eventName,
-                                raceId: station.raceId,
-                                raceName: station.raceName,
-                                checkId: station.checkId,
-                                checkName: station.checkName,
-                                role: station.role,
-                                startRows: station.startRows,
-                              });
-                              setPairing(payload);
                               setForgetFor(null);
                               setForgetWord("");
                             });
@@ -474,191 +338,6 @@ export function Stations() {
           </tbody>
         </table>
       </div>
-
-      {rosterFor ? (
-        <section className="card" style={{ padding: 16 }}>
-          <h2>Roster code for a phone that is out of range</h2>
-          <Field
-            label="Phone already has roster version"
-            hint="The phone shows this on its Sync screen. 0 sends the whole roster."
-          >
-            <input
-              type="number"
-              min={0}
-              step={1}
-              value={since}
-              onChange={(event) => setSince(Number(event.target.value))}
-            />
-          </Field>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() =>
-              void run(async () => {
-                const codes = await sync.rosterQr(state.race.event.id, since);
-                setRosterCodes(codes);
-                setRosterIndex(0);
-              })
-            }
-          >
-            Show roster code
-          </button>
-          {rosterCodes[rosterIndex] ? (
-            <div className="stack">
-              <QrImage text={rosterCodes[rosterIndex]} label="Roster update code" />
-              <p>
-                Code {rosterIndex + 1} of {rosterCodes.length}
-              </p>
-              {rosterCodes.length > 1 ? (
-                <div className="row">
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => setRosterIndex((index) => Math.max(0, index - 1))}
-                  >
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() =>
-                      setRosterIndex((index) =>
-                        Math.min(rosterCodes.length - 1, index + 1),
-                      )
-                    }
-                  >
-                    Next
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      <section className="card" style={{ padding: 16 }}>
-        <h2>Import punches from a phone that is out of range</h2>
-        <p className="lede">
-          Scan the phone's code with this laptop's camera, or paste the text under the
-          code.
-        </p>
-        <PunchScanner
-          onCode={(text) =>
-            void run(async () => {
-              const next = scanned.includes(text) ? scanned : [...scanned, text];
-              setScanned(next);
-              await sync.importPunchText(next.join("\n\n"));
-              setScanned([]);
-            })
-          }
-        />
-        {scanned.length > 0 ? (
-          <p className="hint">
-            Holding {scanned.length} code{scanned.length === 1 ? "" : "s"}. Scan the next
-            one, or paste the whole set.
-          </p>
-        ) : null}
-        <Field label="Pasted punch code">
-          <textarea
-            value={importText}
-            onChange={(event) => setImportText(event.target.value)}
-            rows={4}
-          />
-        </Field>
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            void run(async () => {
-              await sync.importPunchText(importText);
-              setImportText("");
-            })
-          }
-        >
-          Import pasted punches
-        </button>
-      </section>
-    </div>
-  );
-}
-
-function PunchScanner({ onCode }: { onCode: (text: string) => void }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="stack">
-      <button
-        type="button"
-        className="btn small"
-        onClick={() => setOpen((value) => !value)}
-      >
-        {open ? "Close camera" : "Scan with camera"}
-      </button>
-      {open ? <Camera onCode={onCode} /> : null}
-    </div>
-  );
-}
-
-function Camera({ onCode }: { onCode: (text: string) => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
-  const onCodeRef = useRef(onCode);
-  onCodeRef.current = onCode;
-
-  useEffect(() => {
-    if (!video) return;
-    let stop = false;
-    let stream: MediaStream | null = null;
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    let last = "";
-    void (async () => {
-      try {
-        const jsQR = (await import("jsqr")).default;
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "environment" },
-          audio: false,
-        });
-        if (stop) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        video.srcObject = stream;
-        await video.play();
-        const tick = () => {
-          if (stop || !context) return;
-          if (video.readyState >= 2 && video.videoWidth > 0) {
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
-            context.drawImage(video, 0, 0);
-            const image = context.getImageData(0, 0, canvas.width, canvas.height);
-            const code = jsQR(image.data, image.width, image.height);
-            if (code?.data && code.data !== last) {
-              last = code.data;
-              onCodeRef.current(code.data);
-            }
-          }
-          requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      } catch {
-        if (!stop) setError("The camera did not start. Paste the code instead.");
-      }
-    })();
-    return () => {
-      stop = true;
-      stream?.getTracks().forEach((track) => track.stop());
-    };
-  }, [video]);
-
-  return (
-    <div className="stack">
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      <video
-        ref={setVideo}
-        muted
-        playsInline
-        style={{ width: "100%", maxWidth: 420, background: "#000" }}
-      />
     </div>
   );
 }

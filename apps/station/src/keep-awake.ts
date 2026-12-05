@@ -3,7 +3,6 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 interface StationKeepPlugin {
   start(options: { title: string; body: string }): Promise<void>;
   stop(): Promise<void>;
-  ensureCamera(): Promise<void>;
 }
 
 const StationKeep = registerPlugin<StationKeepPlugin>("StationKeep");
@@ -21,11 +20,6 @@ export async function setStationAwake(active: boolean, body: string): Promise<vo
   if (Capacitor.isNativePlatform()) {
     await StationKeep.stop().catch(() => undefined);
   }
-}
-
-export async function ensureCamera(): Promise<void> {
-  if (!Capacitor.isNativePlatform()) return;
-  await StationKeep.ensureCamera();
 }
 
 let screenLock: WakeLockSentinel | null = null;

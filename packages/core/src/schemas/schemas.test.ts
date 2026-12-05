@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { LEGACY_RIDER_CLASSES } from "../classes.js";
 import { createDemoRace } from "../fixtures/demo-race.js";
 import { clone } from "../test-support.js";
 import { racePackageSchema } from "./race-package.js";
@@ -45,6 +46,21 @@ describe("race package", () => {
     if (!registration) throw new Error("fixture has no registrations");
     registration.seriesId = "somebody-else";
     expect(() => racePackageSchema.parse(race)).toThrow(/seriesId does not match/i);
+  });
+
+  it("still loads a race saved with the 65/85 class list", () => {
+    const race = clone(createDemoRace().race);
+    race.classes = [...LEGACY_RIDER_CLASSES];
+    const rider = race.riders[0];
+    const registration = race.registrations[0];
+    if (!rider || !registration) throw new Error("fixture has no rider");
+    rider.class = "65/85";
+    registration.class = "65/85";
+    const row = race.races[0]?.startRows[0];
+    if (row) row.classes = ["65/85"];
+    const parsed = racePackageSchema.parse(race);
+    expect(parsed.riders[0]?.class).toBe("65/85");
+    expect(parsed.classes).toEqual([...LEGACY_RIDER_CLASSES]);
   });
 
   it("rejects a class list that is not the official set", () => {

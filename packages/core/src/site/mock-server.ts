@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
+import { createSampleRacePackage } from "../fixtures/sample-race-package.js";
 import { mockCatalog, touchRacePackage, type MockCatalogEvent } from "./mock-catalog.js";
 import type { SeriesRiderUpload } from "./client.js";
 import { isHubRole } from "./client.js";
@@ -434,6 +435,32 @@ function handleEventList(
       registrationCount: revised.registrations.length,
     };
   });
+  events.push(
+    {
+      id: "empty-weekend",
+      name: "Empty Weekend",
+      date: "2026-12-20",
+      endDate: null,
+      locationName: "No course yet",
+      round: null,
+      status: "draft",
+      updatedAt: "2026-12-01T12:00:00.000Z",
+      raceCount: 0,
+      registrationCount: 0,
+    },
+    {
+      id: "bad-class-demo",
+      name: "Bad Class Demo",
+      date: "2026-12-21",
+      endDate: null,
+      locationName: "Schema check",
+      round: null,
+      status: "draft",
+      updatedAt: "2026-12-01T12:00:00.000Z",
+      raceCount: 1,
+      registrationCount: 0,
+    },
+  );
   writeJson(response, 200, { ok: true, events });
 }
 
@@ -562,6 +589,22 @@ function handlePackage(
   }
 
   const eventId = url.searchParams.get("eventId")?.trim() ?? "";
+  if (eventId === "empty-weekend") {
+    writeJson(response, 409, {
+      ok: false,
+      error: "event_not_ready",
+      message:
+        "This event has no race with checkpoints yet. Add a race and its checkpoints on the site first.",
+    });
+    return;
+  }
+  if (eventId === "bad-class-demo") {
+    const racePackage = createSampleRacePackage();
+    const row = racePackage.races[0]?.startRows[0];
+    if (row) row.classes[0] = "Not A Class" as never;
+    writeJson(response, 200, { ok: true, racePackage });
+    return;
+  }
   if (!eventId) {
     writeJson(response, 400, {
       ok: false,

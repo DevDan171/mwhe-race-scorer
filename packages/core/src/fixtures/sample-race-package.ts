@@ -44,7 +44,7 @@ export function createSampleRacePackage(): RacePackage {
     rider("s-kira", "Kira Holt", 214, "Womens"),
     rider("s-nina", "Nina Cho", 18, "Womens Pro"),
     rider("s-omar", "Omar Shah", 500, "Electric Pro"),
-    rider("s-liam", "Liam Ortega", 305, "65/85"),
+    rider("s-liam", "Liam Ortega", 305, "65cc"),
   ];
   // Nina, Omar, and Liam stay on the series list and off the event roster.
   const entered = riders.filter(
@@ -104,7 +104,7 @@ export function createSampleRacePackage(): RacePackage {
             id: "row-youth",
             order: 1,
             label: "Youth row",
-            classes: ["65/85", "50cc"],
+            classes: ["65cc", "85cc", "50cc"],
           },
         ],
       },

@@ -1,8 +1,8 @@
 import {
   changeRiderClass,
   changeRiderNumber,
-  RIDER_CLASSES,
-  type RiderClass,
+  classChoices,
+  type StoredRiderClass,
 } from "@mwhe/core";
 import { useState } from "react";
 
@@ -17,7 +17,7 @@ export function Registration() {
   const [error, setError] = useState<string | null>(null);
   const [numberEdit, setNumberEdit] = useState<number | null>(null);
   const [nextNumber, setNextNumber] = useState("");
-  const [nextClass, setNextClass] = useState<RiderClass | "">("");
+  const [nextClass, setNextClass] = useState<StoredRiderClass | "">("");
 
   if (!hub.state) {
     return (
@@ -102,10 +102,10 @@ export function Registration() {
                           aria-label="New class"
                           value={nextClass}
                           onChange={(event) =>
-                            setNextClass(event.target.value as RiderClass)
+                            setNextClass(event.target.value as StoredRiderClass)
                           }
                         >
-                          {RIDER_CLASSES.map((item) => (
+                          {classChoices(rider.class).map((item) => (
                             <option key={item} value={item}>
                               {item}
                             </option>

@@ -5,13 +5,11 @@ export function ResetScreen({
   state,
   word,
   eraseWord,
-  codesShown,
   fullReady,
   busy,
   onWord,
   onEraseWord,
   onSync,
-  onShowCodes,
   onReset,
   onPrepareFullReset,
   onFullReset,
@@ -20,11 +18,11 @@ export function ResetScreen({
   pin,
   pinOk,
   onPin,
+  onPractice,
 }: {
   state: StationState;
   word: string;
   eraseWord: string;
-  codesShown: boolean;
   fullReady: boolean;
   busy: boolean;
   pin: string;
@@ -33,18 +31,17 @@ export function ResetScreen({
   onEraseWord: (value: string) => void;
   onPin: (value: string) => void;
   onSync: () => void;
-  onShowCodes: () => void;
   onReset: () => void;
   onPrepareFullReset: () => void;
   onFullReset: () => void;
   onClose: () => void;
   onBeep: (value: boolean) => void;
+  onPractice: () => void;
 }) {
   const waiting = unsyncedCount(state);
   const pinOn = Boolean(state.setup?.adminPinHash);
   const allowed =
-    resetAllowed(state, codesShown) &&
-    (pinOn ? pinOk : word.trim().toUpperCase() === "RESET");
+    resetAllowed(state) && (pinOn ? pinOk : word.trim().toUpperCase() === "RESET");
   const eraseWordNeeded = waiting > 0 || !pinOn;
   const eraseAllowed =
     fullReady &&
@@ -76,20 +73,27 @@ export function ResetScreen({
         <p className="banner ok">Everything saved here is on the laptop.</p>
       )}
       <p className="muted">Phone {state.deviceId.slice(0, 8)}</p>
+      <p>
+        Laptop {state.setup?.hubUrl ? state.setup.hubUrl : "not paired"}
+        {state.lastSyncAt
+          ? ` · last sync ${new Date(state.lastSyncAt).toLocaleTimeString()}`
+          : " · not synced yet"}
+      </p>
       <button type="button" className="wide" disabled={busy} onClick={onSync}>
-        Sync with the laptop
-      </button>
-      <button type="button" className="wide alt" onClick={onShowCodes}>
-        Show punch codes
+        {busy ? "Syncing…" : "Sync now"}
       </button>
       <label className="field">
-        Beep when a number is saved
+        Sound when a number is saved
         <input
           type="checkbox"
           checked={state.settings.beepOnSave}
           onChange={(event) => onBeep(event.target.checked)}
         />
       </label>
+      <p className="muted">The phone vibrates when a number is saved.</p>
+      <button type="button" className="wide alt" onClick={onPractice}>
+        {state.settings.practiceMode ? "Leave practice" : "Practice mode"}
+      </button>
       <h2>Reset and pair again</h2>
       <p>
         {pinOn
@@ -122,12 +126,12 @@ export function ResetScreen({
         disabled={!allowed || busy}
         onClick={onReset}
       >
-        {waiting > 0 && !codesShown ? "Reset stays locked" : "Reset this phone"}
+        {waiting > 0 ? "Reset stays locked" : "Reset this phone"}
       </button>
       <h2>Full reset</h2>
       <p>
         Use this when the laptop is gone or this phone has to move to another race. It
-        saves an archive on this phone and shows the punch codes first.
+        saves an archive on this phone first.
         {waiting > 0
           ? ` ${waiting === 1 ? "1 time is" : `${waiting} times are`} not on the laptop.`
           : " Everything saved here is already on the laptop."}
@@ -138,7 +142,7 @@ export function ResetScreen({
         disabled={busy || fullReady}
         onClick={onPrepareFullReset}
       >
-        {fullReady ? "Archive saved" : "Save archive and show punch codes"}
+        {fullReady ? "Archive saved" : "Save archive"}
       </button>
       {fullReady ? (
         <>
@@ -198,7 +202,7 @@ export function ConfirmRole({
       <h1>New code is {role === "check" ? checkName : `the ${title}`}</h1>
       <p>
         {eventName} · {raceName}. The laptop chose this role. Nothing is locked until you
-        confirm. Back out to scan a different station, race, or laptop.
+        confirm. Back out to pick a different station, race, or laptop.
       </p>
       <button type="button" className="wide" onClick={onConfirm}>
         Pair as {title}

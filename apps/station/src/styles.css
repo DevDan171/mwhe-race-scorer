@@ -33,7 +33,7 @@ button:disabled {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 12px 12px 20px;
+  padding: 12px 12px calc(96px + env(safe-area-inset-bottom));
   max-width: 520px;
   margin: 0 auto;
 }
@@ -248,7 +248,7 @@ ul.roster li {
   padding: 24px;
   font-size: 2.4rem;
   font-weight: 850;
-  z-index: 5;
+  z-index: 60;
 }
 
 .flash.warn {
@@ -263,7 +263,7 @@ ul.roster li {
   display: grid;
   place-items: end center;
   padding: 12px;
-  z-index: 4;
+  z-index: 50;
 }
 
 .dialog .card {
@@ -280,4 +280,39 @@ ul.roster li {
   margin-top: 8px;
   font-size: 0.85rem;
   font-weight: 700;
+}
+
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: #111;
+}
+
+.bottom-nav button {
+  min-height: 64px;
+  border: 3px solid #ffe14a;
+  background: #ffe14a;
+  color: #111;
+  font-size: 1.2rem;
+  font-weight: 850;
+}
+
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  z-index: 30;
+  max-height: min(70vh, 640px);
+  overflow: auto;
+  background: #ffe14a;
+  border-top: 4px solid #111;
+  padding: 16px;
 }

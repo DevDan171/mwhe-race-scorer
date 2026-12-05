@@ -1,4 +1,15 @@
-export { RIDER_CLASSES, type RiderClass } from "./classes.js";
+export {
+  LEGACY_RIDER_CLASS,
+  LEGACY_RIDER_CLASSES,
+  RIDER_CLASSES,
+  STORED_RIDER_CLASSES,
+  classChoices,
+  isStoredRiderClass,
+  sameClassList,
+  type LegacyRiderClass,
+  type RiderClass,
+  type StoredRiderClass,
+} from "./classes.js";
 export { SCHEMA_VERSION, PROTEST_WINDOW_MINUTES } from "./version.js";
 
 export {

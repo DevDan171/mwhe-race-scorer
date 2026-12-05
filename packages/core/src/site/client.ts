@@ -8,6 +8,12 @@ import { z } from "zod";
 
 import { isSignInState, normalizeSignInCode } from "./google-sign-in.js";
 import { authOriginFor } from "./mock-accounts.js";
+import {
+  describePackageIssues,
+  emptyRacePackage,
+  noRaceMessage,
+  siteFailureMessage,
+} from "./package-error.js";
 
 export const siteErrorSchema = z.strictObject({
   ok: z.literal(false),
@@ -159,15 +165,25 @@ export async function getRacePackage(
   }
 
   const body: unknown = await readJson(response);
+  const explained = siteFailureMessage(body);
+  if (
+    explained &&
+    (!response.ok || !isOk(body) || explained.code === "event_not_ready")
+  ) {
+    throw new SiteApiError(
+      response.ok ? 409 : response.status || 409,
+      explained.code,
+      withHttpStatus(explained.message, response.ok ? 409 : response.status || 409),
+    );
+  }
   if (!response.ok || !isOk(body)) throw errorFrom(response, body);
 
   const parsed = getRacePackageResponseSchema.safeParse(body);
   if (!parsed.success) {
-    throw new SiteApiError(
-      502,
-      "invalid_package",
-      "The site returned a race package this version of the scorer cannot read",
-    );
+    if (emptyRacePackage(parsed.error)) {
+      throw new SiteApiError(409, "event_not_ready", noRaceMessage());
+    }
+    throw new SiteApiError(502, "invalid_package", describePackageIssues(parsed.error));
   }
   return parsed.data.racePackage;
 }
@@ -572,6 +588,14 @@ function functionUrl(baseUrl: string, pathname: string): URL {
 
 function errorFrom(response: Response, body: unknown): SiteApiError {
   const status = response.status || 500;
+  const explained = siteFailureMessage(body);
+  if (explained) {
+    return new SiteApiError(
+      status,
+      explained.code,
+      withHttpStatus(explained.message, status),
+    );
+  }
   const parsed = siteErrorSchema.safeParse(body);
   if (parsed.success) {
     return new SiteApiError(

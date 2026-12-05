@@ -315,14 +315,18 @@ describe("start and finish stations", () => {
     expect(unsyncedCount(undone?.state ?? synced)).toBe(1);
   });
 
-  it("blocks reset while punches are unsynced unless the codes were shown", async () => {
+  it("blocks reset while punches are unsynced", async () => {
     const storage = memoryStorage();
     const saved = decidePunch(liveState(), "7", NOW, false);
     if (!saved.ok) throw new Error("expected a punch");
-    expect(resetAllowed(saved.state, false)).toBe(false);
-    expect(() => resetStation(saved.state, false)).toThrow(/show punch codes/i);
+    expect(resetAllowed(saved.state)).toBe(false);
+    expect(() => resetStation(saved.state)).toThrow(/sync before resetting/i);
     await archiveStation(storage, saved.state);
-    const reset = resetStation(saved.state, true);
+    const synced = {
+      ...saved.state,
+      syncedIds: [saved.punch.uuid],
+    };
+    const reset = resetStation(synced);
     expect(reset.deviceId).toBe(DEVICE);
     expect(reset.setup).toBeNull();
     expect(reset.punches).toEqual([]);
@@ -341,7 +345,10 @@ describe("start and finish stations", () => {
   it("re-pairs the same phone onto a new code after reset", () => {
     const saved = decidePunch(liveState(), "7", NOW, false);
     if (!saved.ok) throw new Error("expected a punch");
-    const cleared = resetStation(saved.state, true);
+    const cleared = resetStation({
+      ...saved.state,
+      syncedIds: [saved.punch.uuid],
+    });
     const next = createPairing(emptySyncHub("0.4.0"), {
       hubUrl: "http://127.0.0.1:8788",
       eventId: "evt-1",
@@ -370,7 +377,10 @@ describe("start and finish stations", () => {
     const withRoster = saved.state;
     expect(withRoster.roster?.riders.length).toBeGreaterThan(0);
     await archiveStation(storage, withRoster);
-    const cleared = resetStation(withRoster, true);
+    const cleared = resetStation({
+      ...withRoster,
+      syncedIds: [saved.punch.uuid],
+    });
     const next = createPairing(emptySyncHub("0.4.0"), {
       hubUrl: "http://10.0.0.8:8788",
       eventId: "evt-2",
@@ -404,13 +414,13 @@ describe("start and finish stations", () => {
     expect(archiveBody).toContain('"hubUrl":"http://127.0.0.1:8788"');
   });
 
-  it("full reset clears unsynced punches after the codes are prepared", async () => {
+  it("full reset clears unsynced punches after the archive is saved", async () => {
     const storage = memoryStorage();
     const saved = decidePunch(liveState(), "7", NOW, false);
     if (!saved.ok) throw new Error("expected a punch");
     expect(unsyncedCount(saved.state)).toBe(1);
-    expect(() => resetStation(saved.state, false)).toThrow(/show punch codes/i);
-    expect(() => fullResetStation(saved.state, false)).toThrow(/punch codes/i);
+    expect(() => resetStation(saved.state)).toThrow(/sync before resetting/i);
+    expect(() => fullResetStation(saved.state, false)).toThrow(/archive/i);
     await archiveStation(storage, saved.state);
     const erased = fullResetStation(saved.state, true);
     expect(erased.deviceId).toBe(DEVICE);
