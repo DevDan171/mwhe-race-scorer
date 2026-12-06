@@ -11,6 +11,8 @@ import {
   applyPunchPush,
   createPairing,
   emptySyncHub,
+  endRace,
+  reopenRace,
   forgetStation,
   handleSyncRequest,
   newPairingSecret,
@@ -163,6 +165,17 @@ describe("sync hub", () => {
     );
     expect(voided.body).toMatchObject({ voidsApplied: 1 });
     expect(voided.hub.punches[0]?.voided).toBe(true);
+    const resurrect = applyPunchPush(voided.hub, SECRET, push, NOW);
+    expect(resurrect.hub.punches[0]?.voided).toBe(true);
+  });
+
+  it("tells a phone when the race has ended and when it reopens", () => {
+    const ended = endRace(pairedHub(), "2026-06-14T16:00:00.000Z");
+    const helloAck = applyHello(ended, SECRET, hello("0.3.0", 0), NOW);
+    expect(helloAck.body).toMatchObject({
+      raceEndedAt: "2026-06-14T16:00:00.000Z",
+    });
+    expect(reopenRace(helloAck.hub).raceEndedAt).toBeNull();
   });
 
   it("keeps punches from a mismatched phone so a late sync is not dropped", () => {

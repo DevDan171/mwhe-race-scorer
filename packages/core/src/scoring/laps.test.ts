@@ -66,6 +66,29 @@ describe("lap assignment and end modes", () => {
     expect(trailer?.checks).toBe(3);
     expect(leader?.positionOverall).toBe(1);
     expect(trailer?.positionOverall).toBe(2);
+    expect(trailer?.status).toBe("DNF");
+  });
+
+  it("puts the next lap on the next lap when a check was missed", () => {
+    const result = scoreRace(
+      makeScoreInput({
+        length: { mode: "laps", laps: 2 },
+        checks: COURSE,
+        riders: [{ number: 7, name: "Fast", class: "A" }],
+        startTimes: [makeStart(7, 0)],
+        minPassGapMs: 1_000,
+        punches: [
+          hit(1, "cp1", 30),
+          hit(2, "finish", 90),
+          hit(3, "cp1", 200),
+          hit(4, "cp2", 230),
+          hit(5, "finish", 260),
+        ],
+      }),
+    );
+    const laps = result.payload.rows[0]?.checkResults.map((check) => check.lap);
+    expect(laps).toEqual([1, 1, 2, 2, 2]);
+    expect(result.payload.rows[0]?.status).toBe("DNF");
   });
 
   it("shows a pass after the lap count and leaves it unscored", () => {
@@ -216,9 +239,9 @@ describe("start precedence", () => {
     expect(result.payload.rows[0]?.elapsedSeconds).toBe(80);
   });
 
-  it("lets an individual start override the row, and a voided one fall back", () => {
+  it("a late starter uses the row clock, not the time they were keyed in", () => {
     const live = race({ rowStarts: [rowGo(1, 20)], riderStarts: [individual(40)] });
-    expect(live.payload.rows[0]?.elapsedSeconds).toBe(60);
+    expect(live.payload.rows[0]?.elapsedSeconds).toBe(80);
     const voided = race({
       rowStarts: [rowGo(1, 20)],
       riderStarts: [individual(40, true)],

@@ -40,12 +40,12 @@ describe("demo race", () => {
       [3, 42, 4, 7470, "finished"],
       [4, 55, 3, 6780, "finished"],
       [5, 120, 3, 9600, "finished"],
-      [6, 999, 2, 3600, "finished"],
-      [7, 88, 2, 5400, "finished"],
-      [8, 3, 0, null, "DNF"],
-      [9, 64, 0, null, "DNF"],
-      [10, 90, 0, null, "DNF"],
+      [6, 88, 2, 5400, "finished"],
+      [7, 3, 0, null, "DNF"],
+      [8, 64, 0, null, "DNF"],
+      [9, 90, 0, null, "DNF"],
       [null, 77, 4, 5600, "DQ"],
+      [null, 999, 2, 3600, "finished"],
     ]);
     const positions = rows
       .map((entry) => entry.positionOverall)
@@ -150,14 +150,14 @@ describe("demo race", () => {
     });
   });
 
-  it("flags the unknown number and still ranks them overall", () => {
+  it("lists an unknown number without an overall place", () => {
     expect(row(rows, 999)).toMatchObject({
       name: "UNKNOWN",
       class: null,
       unknown: true,
       checks: 2,
       totalTimeSeconds: 3600,
-      positionOverall: 6,
+      positionOverall: null,
       positionInClass: null,
       status: "finished",
     });
@@ -170,14 +170,14 @@ describe("demo race", () => {
       status: "DNF",
       checks: 0,
       positionInClass: 3,
-      positionOverall: 8,
+      positionOverall: 7,
     });
     expect(row(rows, 90)).toMatchObject({
       name: "Fran Okonkwo",
       status: "DNF",
       checks: 0,
       positionInClass: 2,
-      positionOverall: 10,
+      positionOverall: 9,
     });
     expect(row(rows, 64)).toMatchObject({
       name: "Jules Marin",
@@ -186,7 +186,7 @@ describe("demo race", () => {
       checks: 0,
       totalTimeSeconds: null,
       positionInClass: 1,
-      positionOverall: 9,
+      positionOverall: 8,
     });
   });
 

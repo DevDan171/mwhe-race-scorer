@@ -42,7 +42,10 @@ export function rowClockFromTaps(
   if (pool.length === 0) return null;
   const latest = [...pool].sort(byTime).at(-1);
   if (!latest) return null;
-  return { startedAt: latest.timestamp, duplicate: pool.length > 1 };
+  return {
+    startedAt: latest.correctedAt ?? latest.timestamp,
+    duplicate: pool.length > 1,
+  };
 }
 
 /** Latest live individual start for this rider. */

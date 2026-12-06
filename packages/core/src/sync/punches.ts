@@ -1,6 +1,31 @@
 import type { Punch } from "../schemas/punch.js";
 import { punchSchema } from "../schemas/punch.js";
 
+/**
+ * Phone clock minus laptop clock from the round trip.
+ * `sentAt` and `receivedAt` are the phone's clock. `laptopNow` is the laptop's.
+ * Positive means the phone is ahead.
+ */
+export function roundTripOffsetMs(
+  sentAt: string,
+  receivedAt: string,
+  laptopNow: string,
+): number {
+  const sent = Date.parse(sentAt);
+  const received = Date.parse(receivedAt);
+  const laptop = Date.parse(laptopNow);
+  if ([sent, received, laptop].some((value) => Number.isNaN(value))) {
+    throw new Error("Clock offset needs three timestamps.");
+  }
+  return Math.round((sent + received) / 2 - laptop);
+}
+
+export function correctPhoneTime(raw: string, offsetMs: number): string {
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return raw;
+  return new Date(ms - offsetMs).toISOString();
+}
+
 /** Phone clock minus laptop clock. Positive means the phone is ahead. */
 export function clockOffsetMs(deviceNow: string, laptopNow: string): number {
   const device = Date.parse(deviceNow);

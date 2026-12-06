@@ -25,6 +25,8 @@ export const scoreRaceInputSchema = z.strictObject({
   resultsVersion: z.number().int().positive(),
   resultsStatus: resultsPublicationStatusSchema,
   publishedAt: isoTimestampSchema,
+  /** Punches after this instant are kept and not scored. */
+  raceEndedAt: isoTimestampSchema.nullable().optional(),
 });
 
 export type ScoreRaceInput = z.infer<typeof scoreRaceInputSchema>;

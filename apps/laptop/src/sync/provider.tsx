@@ -8,6 +8,7 @@ import type {
   StationRole,
   StationUpdateManifest,
 } from "@mwhe/core";
+import { discoveryFromPackage } from "@mwhe/core";
 import {
   createContext,
   useContext,
@@ -56,6 +57,8 @@ interface SyncApi {
   approvePair: (requestId: string) => Promise<void>;
   denyPair: (requestId: string) => Promise<void>;
   clearPractice: () => Promise<void>;
+  endRace: (endedAt: string) => Promise<void>;
+  reopenRace: () => Promise<void>;
 }
 
 const SyncContext = createContext<SyncApi | null>(null);
@@ -138,6 +141,22 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventId, rosterVersion, view]);
 
+  const raceKey = hub.state
+    ? JSON.stringify(discoveryFromPackage(hub.state.race).startRows) +
+      hub.state.race.event.updatedAt +
+      hub.state.race.races.map((race) => race.updatedAt).join(",")
+    : "";
+  useEffect(() => {
+    const client = clientRef.current;
+    if (!client || !hub.state || !view) return;
+    void client
+      .setDiscovery([discoveryFromPackage(hub.state.race)])
+      .then((next) => remember(next))
+      .catch((caught) => setError(messageOf(caught)));
+    // Republish the row plan whenever race setup changes, even off the Stations screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raceKey, view !== null]);
+
   async function commit(
     work: (client: SyncClient) => Promise<SyncView>,
   ): Promise<SyncView> {
@@ -214,6 +233,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     },
     async clearPractice() {
       await commit((client) => client.clearPractice());
+    },
+    async endRace(endedAt) {
+      await commit((client) => client.endRace(endedAt));
+    },
+    async reopenRace() {
+      await commit((client) => client.reopenRace());
     },
   };
 
