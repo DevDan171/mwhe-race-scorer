@@ -70,18 +70,30 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const clientRef = useRef<SyncClient | null>(null);
   const storeRef = useRef<SyncStore | null>(null);
   const savedJson = useRef("");
+  const storeFailed = useRef(false);
   const rosterKey = useRef<string | null>(null);
   const [view, setView] = useState<SyncView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function remember(next: SyncView) {
-    const store = storeRef.current;
-    const json = JSON.stringify(storedOf(next));
-    if (store && json !== savedJson.current) {
-      await store.save(storedOf(next));
-      savedJson.current = json;
-    }
     setView(next);
+    const store = storeRef.current;
+    if (!store) return;
+    try {
+      const stored = storedOf(next);
+      const json = JSON.stringify(stored);
+      if (json !== savedJson.current) {
+        await store.save(stored);
+        savedJson.current = json;
+      }
+      if (storeFailed.current) {
+        storeFailed.current = false;
+        setError(null);
+      }
+    } catch (caught) {
+      storeFailed.current = true;
+      setError(messageOf(caught));
+    }
   }
 
   useEffect(() => {

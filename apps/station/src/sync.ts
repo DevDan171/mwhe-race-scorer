@@ -96,13 +96,13 @@ export async function syncWithHub(
       return {
         ok: false,
         state,
-        message: "Laptop didn't answer, try again in range",
+        message: "Laptop didn't answer, try again in range.",
       };
     }
     return {
       ok: false,
       state,
-      message: message || "Laptop didn't answer, try again in range",
+      message: message || "Laptop didn't answer, try again in range.",
     };
   }
 }
@@ -163,7 +163,7 @@ async function postJson(
       signal: controller.signal,
     });
   } catch {
-    return { ok: false, message: "Laptop didn't answer, try again in range" };
+    return { ok: false, message: "Laptop didn't answer, try again in range." };
   } finally {
     clearTimeout(timer);
   }

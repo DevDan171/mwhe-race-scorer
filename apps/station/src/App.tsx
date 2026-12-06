@@ -582,7 +582,7 @@ export function App() {
       setError(
         caught instanceof Error
           ? caught.message
-          : "Laptop didn't answer, try again in range",
+          : "Laptop didn't answer, try again in range.",
       );
       return false;
     } finally {
@@ -759,6 +759,13 @@ export function App() {
               </label>
               <button type="submit" className="wide">
                 Unlock
+              </button>
+              <button
+                type="button"
+                className="wide alt"
+                onClick={() => setMenuOpen(false)}
+              >
+                Close
               </button>
             </form>
           ) : state.setup ? (
@@ -1131,7 +1138,7 @@ export function App() {
           ) : null}
           {state.setup.raceEndedAt ? (
             <p className="banner warn">
-              This race has ended. Later punches stay on the phone and are not scored.
+              This race has ended. Later times stay on the phone and are not scored.
             </p>
           ) : null}
           <p className="muted">

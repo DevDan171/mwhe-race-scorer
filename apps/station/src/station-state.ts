@@ -200,32 +200,43 @@ export function endLive(state: StationState): StationState {
   return { ...state, live: false };
 }
 
-/** Keep times saved while a sync was in flight. The laptop copy does not replace them. */
+/** Keep times saved while a sync was in flight. A newer local copy wins. */
 export function mergeSyncState(latest: StationState, synced: StationState): StationState {
-  const punchIds = new Set(synced.punches.map((punch) => punch.uuid));
-  const rowIds = new Set(synced.rowStarts.map((start) => start.uuid));
-  const riderIds = new Set(synced.riderStarts.map((start) => start.uuid));
+  const punches = mergeLocalFirst(latest.punches, synced.punches);
+  const rowStarts = mergeLocalFirst(latest.rowStarts, synced.rowStarts);
+  const riderStarts = mergeLocalFirst(latest.riderStarts, synced.riderStarts);
+  const confirmed = new Set(
+    [...synced.punches, ...synced.rowStarts, ...synced.riderStarts]
+      .filter((item) => item.voided)
+      .map((item) => item.uuid),
+  );
+  const freshVoids = [...punches, ...rowStarts, ...riderStarts]
+    .filter((item) => item.voided)
+    .map((item) => item.uuid)
+    .filter((uuid) => !confirmed.has(uuid));
+  const pendingVoidIds = [
+    ...new Set([...latest.pendingVoidIds, ...synced.pendingVoidIds, ...freshVoids]),
+  ].filter((uuid) => !confirmed.has(uuid));
   return {
     ...latest,
-    punches: [
-      ...synced.punches,
-      ...latest.punches.filter((punch) => !punchIds.has(punch.uuid)),
-    ],
-    rowStarts: [
-      ...synced.rowStarts,
-      ...latest.rowStarts.filter((start) => !rowIds.has(start.uuid)),
-    ],
-    riderStarts: [
-      ...synced.riderStarts,
-      ...latest.riderStarts.filter((start) => !riderIds.has(start.uuid)),
-    ],
+    punches,
+    rowStarts,
+    riderStarts,
     roster: synced.roster,
     setup: synced.setup,
     lastSyncAt: synced.lastSyncAt,
-    pendingVoidIds: synced.pendingVoidIds,
+    pendingVoidIds,
     syncedIds: synced.syncedIds,
     live: synced.setup?.goLiveAllowed ? latest.live : false,
   };
+}
+
+function mergeLocalFirst<T extends { uuid: string }>(
+  latest: readonly T[],
+  synced: readonly T[],
+): T[] {
+  const seen = new Set(latest.map((item) => item.uuid));
+  return [...latest, ...synced.filter((item) => !seen.has(item.uuid))];
 }
 
 export function unsyncedCount(state: StationState): number {

@@ -133,6 +133,11 @@ export function App() {
               <Banner tone="info">{hub.lockedContactNote}</Banner>
             </div>
           ) : null}
+          {sync.error ? (
+            <div className="stack" style={{ marginBottom: 12 }}>
+              <Banner tone="error">{sync.error}</Banner>
+            </div>
+          ) : null}
           {hub.notice ? (
             <div className="stack" style={{ marginBottom: 12 }}>
               <Banner tone="info">{hub.notice}</Banner>

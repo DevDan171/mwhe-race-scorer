@@ -26,7 +26,7 @@ export function Results() {
   const [reason, setReason] = useState("");
   const [assignTo, setAssignTo] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [undo, setUndo] = useState<ReviewUndo | null>(null);
+  const [undos, setUndos] = useState<ReviewUndo[]>([]);
   const state = hub.state;
   const punches = useMemo(() => {
     const eventId = state?.race.event.id;
@@ -82,6 +82,16 @@ export function Results() {
         ?.class ?? null,
   });
   const endedAt = sync.view?.raceEndedAt ?? null;
+  const afterEndIds = new Set(
+    endedAt
+      ? punches
+          .filter(
+            (punch) =>
+              Date.parse(punch.correctedAt ?? punch.timestamp) > Date.parse(endedAt),
+          )
+          .map((punch) => punch.uuid)
+      : [],
+  );
   const found = query.trim()
     ? punches.filter((punch) => String(punch.riderNumber) === query.trim())
     : punches;
@@ -113,14 +123,18 @@ export function Results() {
         <Field label="Reason for a fix">
           <input value={reason} onChange={(event) => setReason(event.target.value)} />
         </Field>
-        {undo ? (
-          <p>
-            Last fix can be undone.
-            <button type="button" className="btn small" onClick={() => void undoLast()}>
+        {undos.map((item) => (
+          <p key={undoKey(item)}>
+            {undoLabel(item)}
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void undoOne(item)}
+            >
               Undo
             </button>
           </p>
-        ) : null}
+        ))}
         {[...late.values()]
           .filter(
             (slot) =>
@@ -151,7 +165,10 @@ export function Results() {
                           startedAt,
                         }),
                       );
-                      setUndo({ kind: "start", riderNumber: slot.riderNumber, why });
+                      setUndos((list) => [
+                        ...list,
+                        { kind: "start", riderNumber: slot.riderNumber, why },
+                      ]);
                       await hub.change(why, (current, audit) => ({
                         ...current,
                         changelog: [
@@ -214,18 +231,20 @@ export function Results() {
               </button>
             </p>
           ))}
-        {doubles(punches).map((punch) => (
-          <p key={punch.uuid}>
-            Possible double time for #{punch.riderNumber}.
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void withReason((why) => removePunch(punch, why))}
-            >
-              Remove the extra
-            </button>
-          </p>
-        ))}
+        {doubles(punches)
+          .filter((punch) => !afterEndIds.has(punch.uuid))
+          .map((punch) => (
+            <p key={punch.uuid}>
+              Possible double time for #{punch.riderNumber}.
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => void withReason((why) => removePunch(punch, why))}
+              >
+                Remove the extra
+              </button>
+            </p>
+          ))}
         {endedAt
           ? punches
               .filter(
@@ -324,8 +343,7 @@ export function Results() {
     </div>
   );
 
-  async function undoLast() {
-    if (!undo) return;
+  async function undoOne(undo: ReviewUndo) {
     const why = `Undo: ${undo.why}`;
     if (undo.kind === "void") await sync.unvoidPunch(undo.punch.uuid);
     if (undo.kind === "assign") {
@@ -357,12 +375,12 @@ export function Results() {
         }),
       ],
     }));
-    setUndo(null);
+    setUndos((list) => list.filter((item) => undoKey(item) !== undoKey(undo)));
   }
 
   async function removePunch(punch: Punch, why: string) {
     await sync.voidPunch(punch.uuid);
-    setUndo({ kind: "void", punch, why });
+    setUndos((list) => [...list, { kind: "void", punch, why }]);
     await hub.change(why, (current, audit) => ({
       ...current,
       changelog: [
@@ -392,7 +410,10 @@ export function Results() {
     });
     await sync.voidPunch(punch.uuid);
     await sync.addPaperPunch(next);
-    setUndo({ kind: "assign", original: punch, replacementId: next.uuid, why });
+    setUndos((list) => [
+      ...list,
+      { kind: "assign", original: punch, replacementId: next.uuid, why },
+    ]);
     await hub.change(why, (current, audit) => ({
       ...current,
       changelog: [
@@ -416,6 +437,18 @@ type ReviewUndo =
   | { kind: "void"; punch: Punch; why: string }
   | { kind: "assign"; original: Punch; replacementId: string; why: string }
   | { kind: "start"; riderNumber: number; why: string };
+
+function undoKey(item: ReviewUndo): string {
+  if (item.kind === "void") return `void:${item.punch.uuid}`;
+  if (item.kind === "assign") return `assign:${item.replacementId}`;
+  return `start:${item.riderNumber}`;
+}
+
+function undoLabel(item: ReviewUndo): string {
+  if (item.kind === "void") return `Removed #${item.punch.riderNumber}`;
+  if (item.kind === "assign") return `Assigned #${item.original.riderNumber}`;
+  return `Start time for #${item.riderNumber}`;
+}
 
 function punchInstant(punch: Punch): string {
   return punch.correctedAt ?? punch.timestamp;

@@ -340,13 +340,13 @@ pub async fn sync_unvoid_punch(state: State<'_, SyncApp>, uuid: String) -> Resul
     Ok(hub.snapshot(&running.urls))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "camelCase")]
 pub async fn sync_clear_manual_start(
     state: State<'_, SyncApp>,
-    riderNumber: i64,
+    rider_number: i64,
 ) -> Result<Snapshot, String> {
     let running = running(&state)?;
     let mut hub = running.hub.write().await;
-    hub.clear_manual_start(riderNumber);
+    hub.clear_manual_start(rider_number);
     Ok(hub.snapshot(&running.urls))
 }
