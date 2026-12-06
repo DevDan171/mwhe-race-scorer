@@ -24,6 +24,7 @@ import {
   archiveStation,
   loadStation,
   lockSetup,
+  mergeSyncState,
   markRevoked,
   persistStation,
   resetAllowed,
@@ -484,6 +485,21 @@ describe("start and finish stations", () => {
       '"riderNumber":8',
     );
     expect(exportPunchQr(practicing.state, LATER).join("")).toContain('"riderNumber":7');
+  });
+
+  it("keeps a time saved while a sync is still running", () => {
+    const first = decidePunch(liveState(), "7", NOW, false);
+    if (!first.ok) throw new Error("expected a punch");
+    const during = decidePunch(first.state, "8", LATER, false);
+    if (!during.ok) throw new Error("expected a second punch");
+    const merged = mergeSyncState(during.state, {
+      ...first.state,
+      syncedIds: [first.punch.uuid],
+      lastSyncAt: LATER,
+    });
+    expect(merged.punches.map((punch) => punch.riderNumber)).toEqual([7, 8]);
+    expect(merged.syncedIds).toEqual([first.punch.uuid]);
+    expect(unsyncedCount(merged)).toBe(1);
   });
 
   it("acks an unknown number so reset unlocks after sync", () => {

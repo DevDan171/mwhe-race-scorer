@@ -200,6 +200,34 @@ export function endLive(state: StationState): StationState {
   return { ...state, live: false };
 }
 
+/** Keep times saved while a sync was in flight. The laptop copy does not replace them. */
+export function mergeSyncState(latest: StationState, synced: StationState): StationState {
+  const punchIds = new Set(synced.punches.map((punch) => punch.uuid));
+  const rowIds = new Set(synced.rowStarts.map((start) => start.uuid));
+  const riderIds = new Set(synced.riderStarts.map((start) => start.uuid));
+  return {
+    ...latest,
+    punches: [
+      ...synced.punches,
+      ...latest.punches.filter((punch) => !punchIds.has(punch.uuid)),
+    ],
+    rowStarts: [
+      ...synced.rowStarts,
+      ...latest.rowStarts.filter((start) => !rowIds.has(start.uuid)),
+    ],
+    riderStarts: [
+      ...synced.riderStarts,
+      ...latest.riderStarts.filter((start) => !riderIds.has(start.uuid)),
+    ],
+    roster: synced.roster,
+    setup: synced.setup,
+    lastSyncAt: synced.lastSyncAt,
+    pendingVoidIds: synced.pendingVoidIds,
+    syncedIds: synced.syncedIds,
+    live: synced.setup?.goLiveAllowed ? latest.live : false,
+  };
+}
+
 export function unsyncedCount(state: StationState): number {
   const punches = state.punches.filter((punch) => !punch.practice);
   const items = [...punches, ...state.rowStarts, ...state.riderStarts];
@@ -474,6 +502,9 @@ export function recordRiderStart(
     keyedAt: now,
   });
   const startedAt = slot.provisional ? now : (slot.startedAt ?? now);
+  const correctedAt = slot.provisional
+    ? correctPhoneTime(now, state.setup.clockOffsetMs)
+    : startedAt;
   const start = riderStartSchema.parse({
     schemaVersion: 1,
     uuid: crypto.randomUUID(),
@@ -481,7 +512,7 @@ export function recordRiderStart(
     raceId: state.setup.raceId,
     riderNumber,
     timestamp: startedAt,
-    correctedAt: correctPhoneTime(startedAt, state.setup.clockOffsetMs),
+    correctedAt,
     createdAt: now,
     voided: false,
     deviceId: state.deviceId,

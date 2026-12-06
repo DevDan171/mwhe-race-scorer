@@ -44,6 +44,8 @@ export interface SyncApi {
   setStationUpdate: (manifest: StationUpdateManifest, apkBase64: string) => Promise<void>;
   addPaperPunch: (punch: Punch) => Promise<void>;
   voidPunch: (uuid: string) => Promise<void>;
+  unvoidPunch: (uuid: string) => Promise<void>;
+  clearManualStart: (riderNumber: number) => Promise<void>;
   forgetStation: (pairingId: string) => Promise<void>;
   setDiscovery: (races: readonly DiscoveryRace[]) => Promise<void>;
   setPairingCode: (code: string, expiresAt: string) => Promise<void>;
@@ -211,6 +213,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     },
     async voidPunch(uuid) {
       await commit((client) => client.voidPunch(uuid));
+    },
+    async unvoidPunch(uuid) {
+      await commit((client) => client.unvoidPunch(uuid));
+    },
+    async clearManualStart(riderNumber) {
+      await commit((client) => client.clearManualStart(riderNumber));
     },
     async forgetStation(pairingId) {
       await commit((client) => client.forgetStation(pairingId));

@@ -26,6 +26,7 @@ export function Results() {
   const [reason, setReason] = useState("");
   const [assignTo, setAssignTo] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [undo, setUndo] = useState<ReviewUndo | null>(null);
   const state = hub.state;
   const punches = useMemo(() => {
     const eventId = state?.race.event.id;
@@ -112,8 +113,22 @@ export function Results() {
         <Field label="Reason for a fix">
           <input value={reason} onChange={(event) => setReason(event.target.value)} />
         </Field>
+        {undo ? (
+          <p>
+            Last fix can be undone.
+            <button type="button" className="btn small" onClick={() => void undoLast()}>
+              Undo
+            </button>
+          </p>
+        ) : null}
         {[...late.values()]
-          .filter((slot) => slot.provisional)
+          .filter(
+            (slot) =>
+              slot.provisional &&
+              !(sync.view?.manualStarts ?? []).some(
+                (start) => start.riderNumber === slot.riderNumber,
+              ),
+          )
           .map((slot) => {
             const rider = state.race.registrations.find(
               (entry) => entry.riderNumber === slot.riderNumber,
@@ -136,6 +151,7 @@ export function Results() {
                           startedAt,
                         }),
                       );
+                      setUndo({ kind: "start", riderNumber: slot.riderNumber, why });
                       await hub.change(why, (current, audit) => ({
                         ...current,
                         changelog: [
@@ -253,7 +269,7 @@ export function Results() {
                 <td>{row.class ?? "—"}</td>
                 <td>{row.positionInClass ?? "—"}</td>
                 <td>{row.checks}</td>
-                <td>{row.totalTimeSeconds ?? "—"}</td>
+                <td>{formatRaceTime(row.totalTimeSeconds)}</td>
                 <td>{row.unknown ? "Unknown number" : row.status}</td>
               </tr>
             ))}
@@ -308,8 +324,45 @@ export function Results() {
     </div>
   );
 
+  async function undoLast() {
+    if (!undo) return;
+    const why = `Undo: ${undo.why}`;
+    if (undo.kind === "void") await sync.unvoidPunch(undo.punch.uuid);
+    if (undo.kind === "assign") {
+      await sync.voidPunch(undo.replacementId);
+      await sync.unvoidPunch(undo.original.uuid);
+    }
+    if (undo.kind === "start") await sync.clearManualStart(undo.riderNumber);
+    await hub.change(why, (current, audit) => ({
+      ...current,
+      changelog: [
+        ...current.changelog,
+        createChangelogEntry({
+          id: audit.entryId,
+          who: audit.who,
+          when: audit.when,
+          why,
+          entity: {
+            type: undo.kind === "start" ? "start_time" : "punch",
+            id:
+              undo.kind === "void"
+                ? undo.punch.uuid
+                : undo.kind === "assign"
+                  ? undo.original.uuid
+                  : String(undo.riderNumber),
+          },
+          action: "change",
+          before: { undone: false },
+          after: { undone: true },
+        }),
+      ],
+    }));
+    setUndo(null);
+  }
+
   async function removePunch(punch: Punch, why: string) {
     await sync.voidPunch(punch.uuid);
+    setUndo({ kind: "void", punch, why });
     await hub.change(why, (current, audit) => ({
       ...current,
       changelog: [
@@ -339,6 +392,7 @@ export function Results() {
     });
     await sync.voidPunch(punch.uuid);
     await sync.addPaperPunch(next);
+    setUndo({ kind: "assign", original: punch, replacementId: next.uuid, why });
     await hub.change(why, (current, audit) => ({
       ...current,
       changelog: [
@@ -358,21 +412,43 @@ export function Results() {
   }
 }
 
+type ReviewUndo =
+  | { kind: "void"; punch: Punch; why: string }
+  | { kind: "assign"; original: Punch; replacementId: string; why: string }
+  | { kind: "start"; riderNumber: number; why: string };
+
+function punchInstant(punch: Punch): string {
+  return punch.correctedAt ?? punch.timestamp;
+}
+
 function doubles(punches: Punch[]): Punch[] {
+  const live = punches.filter((punch) => !punch.practice);
   const seen = new Map<string, Punch>();
   const extra: Punch[] = [];
-  for (const punch of [...punches].sort((a, b) =>
-    a.timestamp.localeCompare(b.timestamp),
+  for (const punch of [...live].sort((a, b) =>
+    punchInstant(a).localeCompare(punchInstant(b)),
   )) {
     const key = `${punch.riderNumber}:${punch.checkId}`;
     const previous = seen.get(key);
     if (
       previous &&
-      Date.parse(punch.timestamp) - Date.parse(previous.timestamp) < 120_000
+      Date.parse(punchInstant(punch)) - Date.parse(punchInstant(previous)) < 120_000
     ) {
       extra.push(punch);
     }
     seen.set(key, punch);
   }
   return extra;
+}
+
+function formatRaceTime(seconds: number | null): string {
+  if (seconds === null) return "—";
+  const whole = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const remain = whole % 60;
+  const clock = `${minutes}:${String(remain).padStart(2, "0")}`;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remain).padStart(2, "0")}`
+    : clock;
 }

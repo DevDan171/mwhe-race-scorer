@@ -196,6 +196,9 @@ pub struct Snapshot {
     pub listening_urls: Vec<String>,
     pub hub_version: String,
     pub race_ended_at: Option<String>,
+    /// Pending pairing requests only, in the same shape the TypeScript hub stores.
+    pub pair_requests: Vec<Value>,
+    pub discovery_races: Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -347,6 +350,13 @@ impl Hub {
             listening_urls: urls.to_vec(),
             hub_version: self.hub_version.clone(),
             race_ended_at: self.race_ended_at.clone(),
+            pair_requests: self
+                .pair_requests
+                .iter()
+                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("pending"))
+                .cloned()
+                .collect(),
+            discovery_races: self.discovery_races.clone(),
         }
     }
 
@@ -505,6 +515,21 @@ impl Hub {
             .ok_or_else(|| "That punch is not on this laptop.".to_string())?;
         punch.voided = true;
         Ok(())
+    }
+
+    pub fn unvoid_punch(&mut self, uuid: &str) -> Result<(), String> {
+        let punch = self
+            .punches
+            .iter_mut()
+            .find(|punch| punch.uuid == uuid)
+            .ok_or_else(|| "That punch is not on this laptop.".to_string())?;
+        punch.voided = false;
+        Ok(())
+    }
+
+    pub fn clear_manual_start(&mut self, rider_number: i64) {
+        self.manual_starts
+            .retain(|entry| entry.rider_number != rider_number);
     }
 
     pub fn import_text(&mut self, text: &str) -> Result<(), String> {
@@ -707,6 +732,13 @@ impl Hub {
         request["status"] = json!("pending");
         request["createdAt"] = json!(now);
         request["pairing"] = Value::Null;
+        if request.get("expiresAt").is_none() {
+            if let Ok(parsed) = DateTime::parse_from_rfc3339(now) {
+                let expires = parsed + chrono::Duration::seconds(120);
+                request["expiresAt"] =
+                    json!(expires.to_rfc3339_opts(SecondsFormat::Millis, true));
+            }
+        }
         let assign = request.get("checkId").and_then(Value::as_str) == Some("assign");
         if code.is_some() && !assign {
             self.pair_requests.push(request);
@@ -1786,6 +1818,56 @@ mod tests {
         assert_eq!(reply.status, 401);
         let body = reply.body.to_string();
         assert!(!body.contains(secret()));
+    }
+
+    #[test]
+    fn assign_with_a_code_stays_pending_until_the_laptop_chooses_a_role() {
+        let mut hub = Hub::new("0.6.0");
+        hub.set_pairing_code("123456", "2099-01-01T00:00:00.000Z")
+            .unwrap();
+        hub.set_discovery(json!([{
+            "eventId": "evt-1",
+            "eventName": "Event",
+            "raceId": "race-1",
+            "raceName": "Race",
+            "stations": [{ "checkId": "finish", "checkName": "Finish", "role": "finish" }]
+        }]));
+        let reply = hub.pair_request(
+            Some(json!({
+                "schemaVersion": 1,
+                "type": "pair_request",
+                "deviceId": "00000000-0000-4000-8000-0000000000d1",
+                "deviceName": "Pixel",
+                "hubUrl": "http://127.0.0.1:8788",
+                "eventId": "evt-1",
+                "eventName": "Event",
+                "raceId": "race-1",
+                "raceName": "Race",
+                "checkId": "assign",
+                "checkName": "Assign",
+                "role": "check",
+                "code": "123456"
+            })),
+            "2026-06-14T15:00:00.000Z",
+        );
+        assert_eq!(reply.status, 202, "{}", reply.body);
+        let snap = hub.snapshot(&[]);
+        assert_eq!(snap.pair_requests.len(), 1);
+        assert_eq!(snap.pair_requests[0]["status"], "pending");
+        assert_eq!(snap.pair_requests[0]["checkId"], "assign");
+        assert_eq!(snap.discovery_races[0]["stations"][0]["role"], "finish");
+        let id = reply.body["requestId"].as_str().unwrap();
+        let approved = hub.approve_assigned(
+            id,
+            "2026-06-14T15:00:10.000Z",
+            "finish",
+            "Finish",
+            "finish",
+        );
+        assert_eq!(approved.status, 200, "{}", approved.body);
+        assert_eq!(approved.body["status"], "approved");
+        assert_eq!(approved.body["pairing"]["role"], "finish");
+        assert!(hub.snapshot(&[]).pair_requests.is_empty());
     }
 
     #[test]

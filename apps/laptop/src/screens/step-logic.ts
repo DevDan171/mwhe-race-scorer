@@ -28,7 +28,7 @@ export function currentRaceStep(input: {
 }): RaceStep {
   if (!input.hasEvent) return "import";
   if (input.ended) return "results";
-  if (input.started) return "start";
+  if (input.started) return "end";
   if (input.phoneCount === 0) return "rows";
   return "phones";
 }

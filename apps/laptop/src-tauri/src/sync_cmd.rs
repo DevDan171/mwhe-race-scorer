@@ -331,3 +331,22 @@ pub async fn sync_void_punch(state: State<'_, SyncApp>, uuid: String) -> Result<
     hub.void_punch(&uuid)?;
     Ok(hub.snapshot(&running.urls))
 }
+
+#[tauri::command]
+pub async fn sync_unvoid_punch(state: State<'_, SyncApp>, uuid: String) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    hub.unvoid_punch(&uuid)?;
+    Ok(hub.snapshot(&running.urls))
+}
+
+#[tauri::command]
+pub async fn sync_clear_manual_start(
+    state: State<'_, SyncApp>,
+    riderNumber: i64,
+) -> Result<Snapshot, String> {
+    let running = running(&state)?;
+    let mut hub = running.hub.write().await;
+    hub.clear_manual_start(riderNumber);
+    Ok(hub.snapshot(&running.urls))
+}

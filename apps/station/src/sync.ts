@@ -96,13 +96,13 @@ export async function syncWithHub(
       return {
         ok: false,
         state,
-        message: "Can't reach the laptop. Punches stay on this phone.",
+        message: "Laptop didn't answer, try again in range",
       };
     }
     return {
       ok: false,
       state,
-      message: message || "Can't reach the laptop. Punches stay on this phone.",
+      message: message || "Laptop didn't answer, try again in range",
     };
   }
 }
@@ -113,7 +113,7 @@ function syncMessage(
   result: SyncResult,
 ): string {
   if (!result.goLiveAllowed) {
-    return `Synced ${result.accepted} new punches. This phone's version does not match the laptop, so it cannot go live.`;
+    return `Synced ${result.accepted} new times. This phone's version does not match the laptop, so it cannot go live.`;
   }
   const offset = result.clockOffsetMs;
   const clock =
@@ -149,6 +149,8 @@ async function postJson(
   secret: string,
   body: unknown,
 ): Promise<{ ok: true; body: unknown } | { ok: false; message: string; code?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
   let response: Response;
   try {
     response = await fetchImpl(url, {
@@ -158,9 +160,12 @@ async function postJson(
         authorization: `Bearer ${secret}`,
       },
       body: JSON.stringify(body),
+      signal: controller.signal,
     });
   } catch {
-    return { ok: false, message: "Can't reach the laptop. Punches stay on this phone." };
+    return { ok: false, message: "Laptop didn't answer, try again in range" };
+  } finally {
+    clearTimeout(timer);
   }
   const text = await response.text();
   const parsed: unknown = text ? JSON.parse(text) : null;

@@ -409,6 +409,24 @@ export function voidPunch(hub: SyncHub, uuid: string): SyncHub {
   return { ...hub, punches };
 }
 
+export function unvoidPunch(hub: SyncHub, uuid: string): SyncHub {
+  let found = false;
+  const punches = hub.punches.map((punch) => {
+    if (punch.uuid !== uuid) return punch;
+    found = true;
+    return { ...punch, voided: false };
+  });
+  if (!found) throw new Error("That punch is not on this laptop.");
+  return { ...hub, punches };
+}
+
+export function clearManualStart(hub: SyncHub, riderNumber: number): SyncHub {
+  return {
+    ...hub,
+    manualStarts: hub.manualStarts.filter((entry) => entry.riderNumber !== riderNumber),
+  };
+}
+
 export function setDiscoveryRaces(
   hub: SyncHub,
   races: readonly DiscoveryRace[],

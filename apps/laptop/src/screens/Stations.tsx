@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatWhen } from "../format";
 import { messageOf } from "../message";
 import { useSync } from "../sync/use-sync";
+import { jobsFromSnapshot } from "./pending-jobs";
 import { useHub } from "../use-hub";
 import { Banner, Field } from "../ui";
 
@@ -134,46 +135,42 @@ export function Stations() {
             </span>
           </p>
         ) : null}
-        {(view?.pairRequests ?? [])
-          .filter((request) => request.status === "pending")
-          .map((request) => (
-            <div key={request.id}>
-              <p>{request.deviceName} is waiting. Choose this phone's job.</p>
-              <div className="row">
-                {(view?.discoveryRaces ?? [])
-                  .flatMap((race) => race.stations)
-                  .map((station) => (
-                    <button
-                      key={`${station.role}:${station.checkId}`}
-                      type="button"
-                      className="btn primary"
-                      onClick={() =>
-                        void run(() =>
-                          sync.approvePair(request.id, {
-                            checkId: station.checkId,
-                            checkName: station.checkName,
-                            role: station.role,
-                          }),
-                        )
-                      }
-                    >
-                      {station.role === "start"
-                        ? "Start"
-                        : station.role === "finish"
-                          ? "Finish"
-                          : station.checkName}
-                    </button>
-                  ))}
+        {jobsFromSnapshot(view ?? {}).pending.map((request) => (
+          <div key={request.id}>
+            <p>{request.deviceName} is waiting. Choose this phone's job.</p>
+            <div className="row">
+              {jobsFromSnapshot(view ?? {}).stations.map((station) => (
                 <button
+                  key={`${station.role}:${station.checkId}`}
                   type="button"
-                  className="btn"
-                  onClick={() => void run(() => sync.denyPair(request.id))}
+                  className="btn primary"
+                  onClick={() =>
+                    void run(() =>
+                      sync.approvePair(request.id, {
+                        checkId: station.checkId,
+                        checkName: station.checkName,
+                        role: station.role,
+                      }),
+                    )
+                  }
                 >
-                  Deny
+                  {station.role === "start"
+                    ? "Start"
+                    : station.role === "finish"
+                      ? "Finish"
+                      : station.checkName}
                 </button>
-              </div>
+              ))}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void run(() => sync.denyPair(request.id))}
+              >
+                Deny
+              </button>
             </div>
-          ))}
+          </div>
+        ))}
         <button type="button" className="btn" onClick={() => window.print()}>
           Print quick cards
         </button>

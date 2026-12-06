@@ -30,6 +30,8 @@ export interface SyncClient {
   setStationUpdate(manifest: StationUpdateManifest, apkBase64: string): Promise<void>;
   addPaperPunch(punch: Punch): Promise<SyncView>;
   voidPunch(uuid: string): Promise<SyncView>;
+  unvoidPunch(uuid: string): Promise<SyncView>;
+  clearManualStart(riderNumber: number): Promise<SyncView>;
   forgetStation(pairingId: string): Promise<SyncView>;
   setDiscovery(races: readonly DiscoveryRace[]): Promise<SyncView>;
   setPairingCode(code: string, expiresAt: string): Promise<SyncView>;
@@ -65,6 +67,8 @@ export function wrapHost(host: SyncHost): SyncClient {
     },
     addPaperPunch: async (punch) => host.addPaperPunch(punch),
     voidPunch: async (uuid) => host.voidPunch(uuid),
+    unvoidPunch: async (uuid) => host.unvoidPunch(uuid),
+    clearManualStart: async (riderNumber) => host.clearManualStart(riderNumber),
     forgetStation: async (pairingId) => host.forgetStation(pairingId),
     setDiscovery: async (races) => host.setDiscovery(races),
     setPairingCode: async (code, expiresAt) => host.setPairingCode(code, expiresAt),
@@ -94,6 +98,9 @@ export function createHttpSyncClient(): SyncClient {
       post<void>("/__mwhe/station-apk", { manifest, apkBase64 }),
     addPaperPunch: (punch) => post("/__mwhe/paper", { punch }),
     voidPunch: (uuid) => post("/__mwhe/void", { uuid }),
+    unvoidPunch: (uuid) => post("/__mwhe/unvoid", { uuid }),
+    clearManualStart: (riderNumber) =>
+      post("/__mwhe/clear-manual-start", { riderNumber }),
     forgetStation: (pairingId) => post("/__mwhe/forget", { pairingId }),
     setDiscovery: (races) => post("/__mwhe/discovery", { races }),
     setPairingCode: (code, expiresAt) =>
@@ -126,6 +133,8 @@ export async function createTauriSyncClient(): Promise<SyncClient> {
       invoke("sync_set_station_apk", { manifest, apkBase64 }),
     addPaperPunch: (punch) => invoke("sync_add_punch", { punch }),
     voidPunch: (uuid) => invoke("sync_void_punch", { uuid }),
+    unvoidPunch: (uuid) => invoke("sync_unvoid_punch", { uuid }),
+    clearManualStart: (riderNumber) => invoke("sync_clear_manual_start", { riderNumber }),
     forgetStation: (pairingId) => invoke("sync_forget_station", { pairingId }),
     setDiscovery: (races) => invoke("sync_set_discovery", { races }),
     setPairingCode: (code, expiresAt) =>

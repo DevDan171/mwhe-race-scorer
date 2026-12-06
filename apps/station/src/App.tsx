@@ -33,6 +33,7 @@ import {
   archiveStation,
   loadStation,
   lockSetup,
+  mergeSyncState,
   persistStation,
   recordRiderStart,
   recordRowGo,
@@ -78,6 +79,7 @@ export function App() {
   const [menuPin, setMenuPin] = useState("");
   const [menuUnlocked, setMenuUnlocked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [updateOffer, setUpdateOffer] = useState<StationUpdateManifest | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [debugBuild, setDebugBuild] = useState(false);
@@ -236,6 +238,12 @@ export function App() {
       void setStationAwake(false, body);
     };
   }, [state?.live, state?.setup, state?.setup?.raceEndedAt]);
+
+  useEffect(() => {
+    if (menuOpen) return;
+    setMenuUnlocked(false);
+    setMenuPin("");
+  }, [menuOpen]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -558,26 +566,15 @@ export function App() {
 
   async function syncNow(): Promise<boolean> {
     const current = stateRef.current;
-    if (!current) return false;
-    setBusy(true);
+    if (!current || syncing) return false;
+    setSyncing(true);
     setError(null);
     try {
       const outcome = await syncWithHub(current, {
         deviceNow: new Date().toISOString(),
         batteryPercent: await readBattery(),
       });
-      await commit((latest) => ({
-        ...latest,
-        punches: outcome.state.punches,
-        rowStarts: outcome.state.rowStarts,
-        riderStarts: outcome.state.riderStarts,
-        roster: outcome.state.roster,
-        setup: outcome.state.setup,
-        lastSyncAt: outcome.state.lastSyncAt,
-        pendingVoidIds: outcome.state.pendingVoidIds,
-        syncedIds: outcome.state.syncedIds,
-        live: outcome.state.setup?.goLiveAllowed ? latest.live : false,
-      }));
+      await commit((latest) => mergeSyncState(latest, outcome.state));
       if (outcome.ok) setNotice(outcome.message);
       else setError(outcome.message);
       return outcome.ok;
@@ -585,16 +582,21 @@ export function App() {
       setError(
         caught instanceof Error
           ? caught.message
-          : "Can't reach the laptop. Punches stay on this phone.",
+          : "Laptop didn't answer, try again in range",
       );
       return false;
     } finally {
-      setBusy(false);
+      setSyncing(false);
     }
   }
 
   async function syncThenReset() {
-    if (resetWord.trim().toUpperCase() !== "RESET") {
+    const pinOn = Boolean(stateRef.current?.setup?.adminPinHash);
+    if (pinOn && !pinOk) {
+      setError("Enter the director PIN.");
+      return;
+    }
+    if (!pinOn && resetWord.trim().toUpperCase() !== "RESET") {
       setError("Type RESET before syncing and resetting.");
       return;
     }
@@ -1017,10 +1019,10 @@ export function App() {
           <button
             type="button"
             className="wide alt"
-            disabled={busy}
+            disabled={syncing}
             onClick={() => void syncNow()}
           >
-            {busy ? "Syncing…" : "Sync with the laptop"}
+            {syncing ? "Syncing…" : "Sync with the laptop"}
           </button>
           <DoubleTapField
             seconds={state.settings.doubleTapWindowMs / 1000}
@@ -1139,14 +1141,7 @@ export function App() {
                   ? state.rowStarts.filter((entry) => !entry.voided).length +
                     state.riderStarts.filter((entry) => !entry.voided).length
                   : activePunchCount(state);
-              const noun =
-                stationRole(state) === "start"
-                  ? count === 1
-                    ? "start"
-                    : "starts"
-                  : count === 1
-                    ? "punch"
-                    : "punches";
+              const noun = count === 1 ? "time" : "times";
               return `${count} ${noun}`;
             })()}{" "}
             · roster v{state.roster?.version ?? 0}
@@ -1160,10 +1155,10 @@ export function App() {
           <button
             type="button"
             className="wide"
-            disabled={busy}
+            disabled={syncing}
             onClick={() => void syncNow()}
           >
-            {busy ? "Syncing…" : unsyncedCount(state) === 0 ? "All saved ✓" : "Sync"}
+            {syncing ? "Syncing…" : unsyncedCount(state) === 0 ? "All saved ✓" : "Sync"}
           </button>
           <button type="button" className="help" onClick={() => setHelpOpen(true)}>
             ?
@@ -1208,7 +1203,15 @@ export function App() {
           type="button"
           aria-expanded={menuOpen}
           aria-label="Menu"
-          onClick={() => setMenuOpen((open) => !open)}
+          onClick={() => {
+            setMenuOpen((open) => {
+              if (open) {
+                setMenuUnlocked(false);
+                setMenuPin("");
+              }
+              return !open;
+            });
+          }}
         >
           {state?.setup?.adminPinHash ? "☰ 🔒" : "☰"}
         </button>

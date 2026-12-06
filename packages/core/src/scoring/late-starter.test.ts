@@ -79,4 +79,33 @@ describe("late starters without a planned start", () => {
       startedAt: at(200),
     });
   });
+
+  it("scores a no-row starter from the corrected keyed time when the phone is fast", () => {
+    const result = scoreRace(
+      makeScoreInput({
+        plannedStart: null,
+        checks: [{ id: "cp1", order: 1, name: "CP1" }],
+        startRows: [{ id: "b", order: 1, label: "B", classes: ["B"] }],
+        riders: [{ number: 651, name: "Test 65-One", class: "65cc" }],
+        rowStarts: [rowGo(1, 0)],
+        riderStarts: [
+          {
+            ...keyed(651, 220),
+            correctedAt: at(200),
+          },
+        ],
+        punches: [
+          makePunch({ n: 1, riderNumber: 651, checkId: "cp1", offsetSeconds: 260 }),
+        ],
+      }),
+    );
+    expect(result.payload.rows.find((row) => row.number === 651)?.elapsedSeconds).toBe(
+      60,
+    );
+    expect(result.warnings).toContainEqual({
+      code: "no_row_start",
+      riderNumber: 651,
+      startedAt: at(200),
+    });
+  });
 });

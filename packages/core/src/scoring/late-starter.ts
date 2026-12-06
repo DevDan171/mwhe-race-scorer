@@ -61,7 +61,8 @@ export function placeLateStarters(args: {
   const live = args.riderStarts
     .filter((start) => !start.voided && !start.unknownNumber)
     .sort(
-      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.uuid.localeCompare(b.uuid),
+      (a, b) =>
+        keyedInstant(a).localeCompare(keyedInstant(b)) || a.uuid.localeCompare(b.uuid),
     );
   let noRow = 0;
   for (const start of live) {
@@ -71,10 +72,14 @@ export function placeLateStarters(args: {
       rowStarts: args.rowStarts,
       rowGapSeconds: args.rowGapSeconds,
       noRowAlreadySlotted: noRow,
-      keyedAt: start.createdAt,
+      keyedAt: keyedInstant(start),
     });
     if (slot.rowNumber === null) noRow += 1;
     placed.set(start.riderNumber, { ...slot, riderNumber: start.riderNumber });
   }
   return placed;
+}
+
+function keyedInstant(start: RiderStart): string {
+  return start.correctedAt ?? start.timestamp;
 }
