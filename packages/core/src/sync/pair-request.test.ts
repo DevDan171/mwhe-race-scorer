@@ -121,7 +121,7 @@ describe("start row plan", () => {
 
   function armed() {
     return setDiscoveryRaces(
-      setPairingCode(emptySyncHub("0.5.0"), "246810", "2026-06-14T15:10:00.000Z"),
+      setPairingCode(emptySyncHub("0.6.0"), "246810", "2026-06-14T15:10:00.000Z"),
       [
         {
           eventId: "evt-2",
@@ -182,7 +182,7 @@ describe("start row plan", () => {
         eventId: "evt-2",
         raceId: "race-goblin",
         checkId: "start",
-        appVersion: "0.5.0",
+        appVersion: "0.6.0",
         deviceNow: LATER,
         rosterVersion: 0,
       },

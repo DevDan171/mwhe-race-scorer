@@ -64,7 +64,7 @@ async fn ensure(state: &SyncApp) -> Result<RunningHandle, String> {
             });
         }
     }
-    let hub = share(Hub::new("0.5.0"));
+    let hub = share(Hub::new("0.6.0"));
     listen(hub.clone(), SYNC_PORT)
         .await
         .map_err(|err| format!("Could not listen for phones on port {SYNC_PORT}: {err}"))?;
@@ -259,10 +259,31 @@ pub async fn sync_set_admin_pin(
 }
 
 #[tauri::command]
-pub async fn sync_approve_pair(state: State<'_, SyncApp>, requestId: String) -> Result<Snapshot, String> {
+pub async fn sync_approve_pair(
+    state: State<'_, SyncApp>,
+    requestId: String,
+    assignment: Option<Value>,
+) -> Result<Snapshot, String> {
     let running = running(&state)?;
     let mut hub = running.hub.write().await;
-    let reply = hub.approve_request(&requestId, &mwhe_sync_server::hub_now());
+    let reply = if let Some(job) = assignment {
+        let check_id = job.get("checkId").and_then(Value::as_str).unwrap_or("");
+        let check_name = job.get("checkName").and_then(Value::as_str).unwrap_or("");
+        let role = job.get("role").and_then(Value::as_str).unwrap_or("check");
+        if check_id.is_empty() {
+            hub.approve_request(&requestId, &mwhe_sync_server::hub_now())
+        } else {
+            hub.approve_assigned(
+                &requestId,
+                &mwhe_sync_server::hub_now(),
+                check_id,
+                check_name,
+                role,
+            )
+        }
+    } else {
+        hub.approve_request(&requestId, &mwhe_sync_server::hub_now())
+    };
     if reply.status >= 400 {
         return Err(reply.body.get("message").and_then(|value| value.as_str()).unwrap_or("Could not approve.").into());
     }

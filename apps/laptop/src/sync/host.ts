@@ -94,7 +94,14 @@ export interface SyncHost {
   setDiscovery(races: readonly DiscoveryRace[]): SyncView;
   setPairingCode(code: string, expiresAt: string): SyncView;
   setAdminPin(pin: string | null): Promise<SyncView>;
-  approvePair(requestId: string): SyncView;
+  approvePair(
+    requestId: string,
+    assignment?: {
+      checkId: string;
+      checkName: string;
+      role: "start" | "check" | "finish";
+    },
+  ): SyncView;
   denyPair(requestId: string): SyncView;
   clearPractice(): SyncView;
   endRace(endedAt: string): SyncView;
@@ -256,8 +263,8 @@ export function createSyncHost(
       hub = await setAdminPin(hub, pin);
       return view();
     },
-    approvePair(requestId) {
-      hub = approvePairRequest(hub, requestId, now());
+    approvePair(requestId, assignment) {
+      hub = approvePairRequest(hub, requestId, now(), assignment);
       return view();
     },
     denyPair(requestId) {

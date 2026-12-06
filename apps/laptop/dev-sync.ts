@@ -194,7 +194,20 @@ async function dispatch(
     };
   }
   if (path === "/__mwhe/pair-approve") {
-    return { status: 200, body: host.approvePair(String(body.requestId ?? "")) };
+    const assignment =
+      typeof body.checkId === "string" && typeof body.checkName === "string"
+        ? {
+            checkId: body.checkId,
+            checkName: body.checkName,
+            role: (body.role === "start" || body.role === "finish"
+              ? body.role
+              : "check") as "start" | "check" | "finish",
+          }
+        : undefined;
+    return {
+      status: 200,
+      body: host.approvePair(String(body.requestId ?? ""), assignment),
+    };
   }
   if (path === "/__mwhe/pair-deny") {
     return { status: 200, body: host.denyPair(String(body.requestId ?? "")) };

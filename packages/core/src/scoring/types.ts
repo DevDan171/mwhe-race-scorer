@@ -60,4 +60,5 @@ export type ScoringWarning =
       riderNumber: number;
       startRow: number;
       classRowNumbers: number[];
-    };
+    }
+  | { code: "no_row_start"; riderNumber: number; startedAt: string };

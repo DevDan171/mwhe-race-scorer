@@ -4,16 +4,18 @@ import { rowClockFromTaps } from "./start-capture.js";
 
 export interface LatePlacement {
   riderNumber: number;
-  /** Null when the class has no row and the rider waits after the last row. */
+  /** Null when the class has no row. */
   rowNumber: number | null;
   label: string;
   startedAt: string | null;
+  /** True when the class has no row and the keyed time is only provisional. */
+  provisional: boolean;
 }
 
 /**
  * A late starter joins the last row of their class and takes that row's
- * start, not the moment they were keyed in. A class with no row waits for
- * the next slot after the last row.
+ * actual start tap, then the planned time. A class with no row keeps the
+ * keyed-in time as a provisional start. It is never dropped.
  */
 export function placeLateStarter(args: {
   riderClass: RiderClass | null;
@@ -21,6 +23,7 @@ export function placeLateStarter(args: {
   rowStarts: readonly RowStart[];
   rowGapSeconds: number;
   noRowAlreadySlotted: number;
+  keyedAt: string;
 }): LatePlacement {
   const ordered = [...args.rows].sort((a, b) => a.order - b.order);
   const classRows = args.riderClass
@@ -29,26 +32,21 @@ export function placeLateStarter(args: {
   const lastClass = classRows.at(-1);
   if (lastClass) {
     const tapped = rowClockFromTaps(lastClass.order, args.rowStarts);
-    const startedAt = tapped?.startedAt ?? lastClass.startedAt;
+    const startedAt = tapped?.startedAt ?? lastClass.startedAt ?? null;
     return {
       riderNumber: 0,
       rowNumber: lastClass.order,
       label: `Row ${lastClass.order} (${lastClass.classes.join("/")})`,
       startedAt,
+      provisional: false,
     };
   }
-  const last = ordered.at(-1);
-  const base = last?.startedAt ? Date.parse(last.startedAt) : Number.NaN;
-  const startedAt = Number.isNaN(base)
-    ? null
-    : new Date(
-        base + (args.noRowAlreadySlotted + 1) * Math.max(0, args.rowGapSeconds) * 1000,
-      ).toISOString();
   return {
     riderNumber: 0,
     rowNumber: null,
-    label: last ? `after Row ${last.order}` : "after the last row",
-    startedAt,
+    label: "no row for this class",
+    startedAt: args.keyedAt,
+    provisional: true,
   };
 }
 
@@ -73,6 +71,7 @@ export function placeLateStarters(args: {
       rowStarts: args.rowStarts,
       rowGapSeconds: args.rowGapSeconds,
       noRowAlreadySlotted: noRow,
+      keyedAt: start.createdAt,
     });
     if (slot.rowNumber === null) noRow += 1;
     placed.set(start.riderNumber, { ...slot, riderNumber: start.riderNumber });

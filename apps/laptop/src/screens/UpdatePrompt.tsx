@@ -1,4 +1,4 @@
-import { useAppUpdates } from "../updates/use-app-updates";
+import { useAppUpdates } from "../updates/updates-context";
 
 export function UpdatePrompt() {
   const updates = useAppUpdates();

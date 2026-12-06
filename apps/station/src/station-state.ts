@@ -471,8 +471,9 @@ export function recordRiderStart(
     rowStarts: state.rowStarts,
     rowGapSeconds: state.setup.rowGapSeconds,
     noRowAlreadySlotted: earlier,
+    keyedAt: now,
   });
-  const startedAt = slot.startedAt ?? now;
+  const startedAt = slot.provisional ? now : (slot.startedAt ?? now);
   const start = riderStartSchema.parse({
     schemaVersion: 1,
     uuid: crypto.randomUUID(),
@@ -494,7 +495,9 @@ export function recordRiderStart(
   return {
     ok: true,
     label: `#${riderNumber}`,
-    detail: `#${riderNumber} ${who} added to ${slot.label}, started ${when}`,
+    detail: slot.provisional
+      ? `#${riderNumber} ${who}: no row for this class; start time ${when} used for now.`
+      : `#${riderNumber} ${who} added to ${slot.label}, started ${when}`,
     state: { ...state, riderStarts: [...state.riderStarts, start] },
   };
 }

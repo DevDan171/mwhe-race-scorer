@@ -1,4 +1,7 @@
 import { roleLabel } from "./format";
+import { StepBar } from "./screens/StepBar";
+import { currentRaceStep, type RaceStep } from "./screens/step-logic";
+import { useSync } from "./sync/use-sync";
 import { Changelog } from "./screens/Changelog";
 import { Events } from "./screens/Events";
 import { RaceSetup } from "./screens/RaceSetup";
@@ -31,7 +34,15 @@ const SYSTEM_NAV: { id: ScreenId; label: string }[] = [
 
 export function App() {
   const hub = useHub();
+  const sync = useSync();
   const version = useAppVersion();
+  const started = (sync.view?.rowStarts ?? []).some((row) => !row.voided);
+  const step = currentRaceStep({
+    hasEvent: Boolean(hub.state),
+    phoneCount: (sync.view?.stations ?? []).filter((station) => !station.revoked).length,
+    started,
+    ended: Boolean(sync.view?.raceEndedAt),
+  });
   const signedOut = !hub.account && !hub.hasToken;
   const hasEvents = Object.keys(hub.events).length > 0;
 
@@ -97,6 +108,11 @@ export function App() {
       </nav>
       <div className="workspace">
         <header className="topbar">
+          <StepBar
+            current={step}
+            version={version ?? ""}
+            onStep={(_step: RaceStep, screen) => hub.setScreen(screen)}
+          />
           <OfflinePill />
           {hub.account && hub.hasToken ? (
             <SignedInPill name={hub.account.name} role={roleLabel(hub.account.role)} />

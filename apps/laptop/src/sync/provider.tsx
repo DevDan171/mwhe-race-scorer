@@ -9,24 +9,18 @@ import type {
   StationUpdateManifest,
 } from "@mwhe/core";
 import { discoveryFromPackage } from "@mwhe/core";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { openLaptopBackend } from "../db/open";
 import { messageOf } from "../message";
 import { useAppVersion } from "../use-app-version";
 import { useHub } from "../use-hub";
 import { openSyncClient, type SyncClient } from "./client";
+import { SyncContext } from "./use-sync";
 import { storedOf, type SyncView } from "./host";
 import { createSyncStore, type SyncStore } from "./store";
 
-interface SyncApi {
+export interface SyncApi {
   view: SyncView | null;
   error: string | null;
   ready: boolean;
@@ -54,14 +48,19 @@ interface SyncApi {
   setDiscovery: (races: readonly DiscoveryRace[]) => Promise<void>;
   setPairingCode: (code: string, expiresAt: string) => Promise<void>;
   setAdminPin: (pin: string | null) => Promise<void>;
-  approvePair: (requestId: string) => Promise<void>;
+  approvePair: (
+    requestId: string,
+    assignment?: {
+      checkId: string;
+      checkName: string;
+      role: "start" | "check" | "finish";
+    },
+  ) => Promise<void>;
   denyPair: (requestId: string) => Promise<void>;
   clearPractice: () => Promise<void>;
   endRace: (endedAt: string) => Promise<void>;
   reopenRace: () => Promise<void>;
 }
-
-const SyncContext = createContext<SyncApi | null>(null);
 
 export function SyncProvider({ children }: { children: ReactNode }) {
   const hub = useHub();
@@ -225,8 +224,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     async setAdminPin(pin) {
       await commit((client) => client.setAdminPin(pin));
     },
-    async approvePair(requestId) {
-      await commit((client) => client.approvePair(requestId));
+    async approvePair(requestId, assignment) {
+      await commit((client) => client.approvePair(requestId, assignment));
     },
     async denyPair(requestId) {
       await commit((client) => client.denyPair(requestId));
@@ -243,12 +242,6 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   };
 
   return <SyncContext.Provider value={api}>{children}</SyncContext.Provider>;
-}
-
-export function useSync(): SyncApi {
-  const api = useContext(SyncContext);
-  if (!api) throw new Error("useSync must be used inside SyncProvider");
-  return api;
 }
 
 function rosterIdentity(

@@ -707,7 +707,8 @@ impl Hub {
         request["status"] = json!("pending");
         request["createdAt"] = json!(now);
         request["pairing"] = Value::Null;
-        if code.is_some() {
+        let assign = request.get("checkId").and_then(Value::as_str) == Some("assign");
+        if code.is_some() && !assign {
             self.pair_requests.push(request);
             return self.approve_request(&id, now);
         }
@@ -716,6 +717,24 @@ impl Hub {
             status: 202,
             body: json!({ "status": "pending", "requestId": id }),
         }
+    }
+
+    pub fn approve_assigned(
+        &mut self,
+        id: &str,
+        now: &str,
+        check_id: &str,
+        check_name: &str,
+        role: &str,
+    ) -> HttpReply {
+        if let Some(saved) = self.pair_requests.iter_mut().find(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some(id)
+        }) {
+            saved["checkId"] = json!(check_id);
+            saved["checkName"] = json!(check_name);
+            saved["role"] = json!(role);
+        }
+        self.approve_request(id, now)
     }
 
     pub fn approve_request(&mut self, id: &str, now: &str) -> HttpReply {
@@ -1771,7 +1790,7 @@ mod tests {
 
     #[test]
     fn ending_the_race_is_on_the_snapshot_until_it_reopens() {
-        let mut hub = Hub::new("0.5.0");
+        let mut hub = Hub::new("0.6.0");
         hub.end_race("2026-06-14T16:00:00.000Z");
         assert_eq!(
             hub.snapshot(&[]).race_ended_at.as_deref(),

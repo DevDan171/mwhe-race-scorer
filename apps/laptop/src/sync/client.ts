@@ -34,7 +34,14 @@ export interface SyncClient {
   setDiscovery(races: readonly DiscoveryRace[]): Promise<SyncView>;
   setPairingCode(code: string, expiresAt: string): Promise<SyncView>;
   setAdminPin(pin: string | null): Promise<SyncView>;
-  approvePair(requestId: string): Promise<SyncView>;
+  approvePair(
+    requestId: string,
+    assignment?: {
+      checkId: string;
+      checkName: string;
+      role: "start" | "check" | "finish";
+    },
+  ): Promise<SyncView>;
   denyPair(requestId: string): Promise<SyncView>;
   clearPractice(): Promise<SyncView>;
   endRace(endedAt: string): Promise<SyncView>;
@@ -62,7 +69,7 @@ export function wrapHost(host: SyncHost): SyncClient {
     setDiscovery: async (races) => host.setDiscovery(races),
     setPairingCode: async (code, expiresAt) => host.setPairingCode(code, expiresAt),
     setAdminPin: async (pin) => host.setAdminPin(pin),
-    approvePair: async (requestId) => host.approvePair(requestId),
+    approvePair: async (requestId, assignment) => host.approvePair(requestId, assignment),
     denyPair: async (requestId) => host.denyPair(requestId),
     clearPractice: async () => host.clearPractice(),
     endRace: async (endedAt) => host.endRace(endedAt),
@@ -92,7 +99,8 @@ export function createHttpSyncClient(): SyncClient {
     setPairingCode: (code, expiresAt) =>
       post("/__mwhe/pairing-code", { code, expiresAt }),
     setAdminPin: (pin) => post("/__mwhe/admin-pin", { pin }),
-    approvePair: (requestId) => post("/__mwhe/pair-approve", { requestId }),
+    approvePair: (requestId, assignment) =>
+      post("/__mwhe/pair-approve", { requestId, ...assignment }),
     denyPair: (requestId) => post("/__mwhe/pair-deny", { requestId }),
     clearPractice: () => post("/__mwhe/clear-practice", {}),
     endRace: (endedAt) => post("/__mwhe/end-race", { endedAt }),
@@ -123,7 +131,8 @@ export async function createTauriSyncClient(): Promise<SyncClient> {
     setPairingCode: (code, expiresAt) =>
       invoke("sync_set_pairing_code", { code, expiresAt }),
     setAdminPin: (pin) => invoke("sync_set_admin_pin", { pin }),
-    approvePair: (requestId) => invoke("sync_approve_pair", { requestId }),
+    approvePair: (requestId, assignment) =>
+      invoke("sync_approve_pair", { requestId, assignment }),
     denyPair: (requestId) => invoke("sync_deny_pair", { requestId }),
     clearPractice: () => invoke("sync_clear_practice"),
     endRace: (endedAt) => invoke("sync_end_race", { endedAt }),

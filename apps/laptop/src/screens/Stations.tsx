@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatWhen } from "../format";
 import { messageOf } from "../message";
-import { useSync } from "../sync/provider";
+import { useSync } from "../sync/use-sync";
 import { useHub } from "../use-hub";
 import { Banner, Field } from "../ui";
 
@@ -138,25 +138,45 @@ export function Stations() {
           .filter((request) => request.status === "pending")
           .map((request) => (
             <div key={request.id}>
-              <p>
-                {request.deviceName} wants {request.checkName} on {request.raceName}.
-              </p>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => void run(() => sync.approvePair(request.id))}
-              >
-                Approve
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void run(() => sync.denyPair(request.id))}
-              >
-                Deny
-              </button>
+              <p>{request.deviceName} is waiting. Choose this phone's job.</p>
+              <div className="row">
+                {(view?.discoveryRaces ?? [])
+                  .flatMap((race) => race.stations)
+                  .map((station) => (
+                    <button
+                      key={`${station.role}:${station.checkId}`}
+                      type="button"
+                      className="btn primary"
+                      onClick={() =>
+                        void run(() =>
+                          sync.approvePair(request.id, {
+                            checkId: station.checkId,
+                            checkName: station.checkName,
+                            role: station.role,
+                          }),
+                        )
+                      }
+                    >
+                      {station.role === "start"
+                        ? "Start"
+                        : station.role === "finish"
+                          ? "Finish"
+                          : station.checkName}
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void run(() => sync.denyPair(request.id))}
+                >
+                  Deny
+                </button>
+              </div>
             </div>
           ))}
+        <button type="button" className="btn" onClick={() => window.print()}>
+          Print quick cards
+        </button>
         <Field label="Admin PIN for the phones">
           <input
             value={adminPin}
@@ -201,7 +221,48 @@ export function Stations() {
         </button>
       </section>
 
-      <div className="table-wrap">
+      <section className="ready-board">
+        {stations.length === 0 ? (
+          <p>No phones yet. A volunteer types the code, then you choose the job.</p>
+        ) : (
+          stations.map((station) => {
+            const offset = station.clockOffsetMs;
+            const waiting = station.unsyncedCount;
+            const heard = station.lastSyncAt
+              ? `${Math.max(0, Math.round((Date.now() - Date.parse(station.lastSyncAt)) / 60000))} min ago`
+              : "not yet";
+            const clockBad = offset !== null && Math.abs(offset) >= threshold;
+            const tone = !station.deviceId
+              ? "bad"
+              : clockBad || waiting > 0
+                ? "warn"
+                : "ok";
+            const name =
+              station.role === "start"
+                ? "Start"
+                : station.role === "finish"
+                  ? "Finish"
+                  : station.checkName;
+            return (
+              <article key={station.pairingId} className={`ready-card ${tone}`}>
+                <h2>{name}</h2>
+                <p>{station.deviceId ? "Paired" : "Waiting to pair"}</p>
+                <p>{station.goLiveAllowed ? "Ready" : "Not ready to go live"}</p>
+                <p>
+                  {offset === null
+                    ? "Clock not checked"
+                    : clockBad
+                      ? `Clock is ${Math.round(Math.abs(offset) / 1000)} s off. On the phone, tap Sync.`
+                      : "Clock OK"}
+                </p>
+                <p>Last heard {heard}</p>
+                <p>Waiting to send: {waiting}</p>
+              </article>
+            );
+          })
+        )}
+      </section>
+      <div className="table-wrap print-hide">
         <table>
           <thead>
             <tr>
@@ -209,7 +270,7 @@ export function Stations() {
               <th>PHONE</th>
               <th>LAST SYNC</th>
               <th>PUNCHES</th>
-              <th>UNSYNCED</th>
+              <th>WAITING TO SEND</th>
               <th>CLOCK</th>
               <th>APP</th>
               <th>BATTERY</th>
@@ -322,6 +383,63 @@ export function Stations() {
           </tbody>
         </table>
       </div>
+      <section className="quick-cards">
+        <QuickCard
+          title="Start volunteer"
+          steps={[
+            "Open the phone. It says You are: START.",
+            "Tap START ROW when that row leaves.",
+            "A late rider: open Late starter, type the number, tap Start.",
+            "Green means saved. Red means look at the number again.",
+            "When you are back in Wi-Fi range, tap Sync.",
+          ]}
+        />
+        <QuickCard
+          title="Check volunteer"
+          steps={[
+            "Open the phone. It shows your check name.",
+            "Type the rider number and tap the big button.",
+            "Green means saved. Red means the number needs a look.",
+            "Keep going. The times stay on the phone.",
+            "When you are back in Wi-Fi range, tap Sync.",
+          ]}
+        />
+        <QuickCard
+          title="Finish volunteer"
+          steps={[
+            "Open the phone. It says You are: FINISH.",
+            "Type the rider number and tap Finish.",
+            "Green means saved. Red means the number needs a look.",
+            "Keep going until the director ends the race.",
+            "When you are back in Wi-Fi range, tap Sync.",
+          ]}
+        />
+        <QuickCard
+          title="Director checklist"
+          steps={[
+            "Import the race, then check the rows.",
+            "Set up each phone and choose its job.",
+            "Start the rows. Watch the Ready board.",
+            "End the race when the clock is done.",
+            "Review Needs your attention, then read the results.",
+          ]}
+        />
+      </section>
     </div>
+  );
+}
+
+function QuickCard({ title, steps }: { title: string; steps: string[] }) {
+  return (
+    <article className="quick-card">
+      <h2>{title}</h2>
+      <ol>
+        {steps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      <p>Green flash: saved. Red flash: look again.</p>
+      <p>When you're back in Wi-Fi range, tap Sync.</p>
+    </article>
   );
 }

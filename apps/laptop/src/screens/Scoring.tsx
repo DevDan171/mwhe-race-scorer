@@ -17,7 +17,7 @@ import { useMemo, useState } from "react";
 
 import { formatWhen } from "../format";
 import { messageOf } from "../message";
-import { useSync } from "../sync/provider";
+import { useSync } from "../sync/use-sync";
 import { useHub } from "../use-hub";
 import { Banner, Field } from "../ui";
 
@@ -38,6 +38,8 @@ export function Scoring() {
   const [editCheck, setEditCheck] = useState("");
   const [editWhen, setEditWhen] = useState("");
   const [editReason, setEditReason] = useState("");
+  const [punchQuery, setPunchQuery] = useState("");
+  const [punchPage, setPunchPage] = useState(0);
 
   const state = hub.state;
   const punches = useMemo(() => {
@@ -119,9 +121,14 @@ export function Scoring() {
       voided: false,
       ...(unknown ? { unknownNumber: true } : {}),
     });
+    const why = window.prompt("Short reason for this time")?.trim() ?? "";
+    if (why.length < 3) {
+      setError("Enter a short reason.");
+      return;
+    }
     try {
       await sync.addPaperPunch(punch);
-      await hub.change(`Paper backup at ${check.name}`, (current, audit) => ({
+      await hub.change(why, (current, audit) => ({
         ...current,
         changelog: [
           ...current.changelog,
@@ -428,7 +435,30 @@ export function Scoring() {
       </section>
 
       <section className="card" style={{ padding: 16 }}>
-        <h2>Punches</h2>
+        <h2>Times</h2>
+        <Field label="Find rider #">
+          <input
+            value={punchQuery}
+            onChange={(event) => {
+              setPunchQuery(event.target.value);
+              setPunchPage(0);
+            }}
+          />
+        </Field>
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => setPunchPage((value) => Math.max(0, value - 1))}
+        >
+          Previous
+        </button>
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => setPunchPage((value) => value + 1)}
+        >
+          Next
+        </button>
         <div className="table-wrap">
           <table>
             <thead>
@@ -443,7 +473,12 @@ export function Scoring() {
             <tbody>
               {[...punches]
                 .reverse()
-                .slice(0, 40)
+                .filter((punch) =>
+                  punchQuery.trim()
+                    ? String(punch.riderNumber) === punchQuery.trim()
+                    : true,
+                )
+                .slice(punchPage * 20, punchPage * 20 + 20)
                 .map((punch) => (
                   <tr key={punch.uuid}>
                     <td>
@@ -608,10 +643,15 @@ export function Scoring() {
   }
 
   async function voidOne(punch: Punch) {
+    const why = window.prompt("Short reason for removing this time")?.trim() ?? "";
+    if (why.length < 3) {
+      setError("Enter a short reason.");
+      return;
+    }
     setError(null);
     try {
       await sync.voidPunch(punch.uuid);
-      await hub.change("Voided a punch", (current, audit) => ({
+      await hub.change(why, (current, audit) => ({
         ...current,
         changelog: [
           ...current.changelog,

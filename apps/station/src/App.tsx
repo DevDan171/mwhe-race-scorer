@@ -67,9 +67,16 @@ export function App() {
   const [tint, setTint] = useState<"ok" | "bad" | null>(null);
   const [lastLine, setLastLine] = useState<string | null>(null);
   const tintToken = useRef(0);
+  const punchRef = useRef<(confirm: boolean) => Promise<void>>(async () => undefined);
+  const startRiderRef = useRef<(confirm: boolean) => Promise<void>>(
+    async () => undefined,
+  );
   const [doubleTap, setDoubleTap] = useState<string | null>(null);
   const [undoOpen, setUndoOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [menuPin, setMenuPin] = useState("");
+  const [menuUnlocked, setMenuUnlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [updateOffer, setUpdateOffer] = useState<StationUpdateManifest | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
@@ -238,8 +245,8 @@ export function App() {
       } else if (event.key === "Backspace") {
         setDigits((current) => current.slice(0, -1));
       } else if (event.key === "Enter") {
-        if (stateRef.current.setup?.role === "start") void startRider(false);
-        else void punch(false);
+        if (stateRef.current.setup?.role === "start") void startRiderRef.current(false);
+        else void punchRef.current(false);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -405,6 +412,21 @@ export function App() {
     setHubAddress(url);
     setRaces(await loadDiscovery(url));
     setFinder("pick");
+  }
+
+  punchRef.current = punch;
+  startRiderRef.current = startRider;
+
+  async function askLaptop() {
+    const listed = await loadDiscovery(hubAddress);
+    const race = listed[0];
+    if (!race) throw new Error("That laptop has no race yet.");
+    setRaces(listed);
+    await submitPair(
+      race,
+      { checkId: "assign", checkName: "Assign", role: "check" },
+      pairCode,
+    );
   }
 
   async function submitPair(
@@ -707,14 +729,37 @@ export function App() {
               ? `${state.setup.checkName} · ${state.setup.raceName}`
               : "Not paired yet"}
           </p>
-          <p>Version {APP_VERSION}</p>
+          <p>v{APP_VERSION}</p>
           <p>
             {unsyncedCount(state) === 0
               ? "Everything saved here is on the laptop."
-              : `${unsyncedCount(state)} not on the laptop yet.`}
+              : `${unsyncedCount(state)} waiting to send. Tap Sync when this phone is in range.`}
           </p>
           <p>Laptop {state.setup?.hubUrl ?? "not paired"}</p>
-          {state.setup ? (
+          {state.setup?.adminPinHash && !menuUnlocked ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void adminPinOk(menuPin, state.setup?.adminPinHash ?? null).then((ok) => {
+                  if (ok) setMenuUnlocked(true);
+                  else setError("That PIN is not the one on the laptop.");
+                });
+              }}
+            >
+              <p>🔒 Director PIN</p>
+              <label className="field">
+                PIN
+                <input
+                  value={menuPin}
+                  onChange={(event) => setMenuPin(event.target.value)}
+                  inputMode="numeric"
+                />
+              </label>
+              <button type="submit" className="wide">
+                Unlock
+              </button>
+            </form>
+          ) : state.setup ? (
             <ResetScreen
               state={state}
               word={resetWord}
@@ -831,7 +876,8 @@ export function App() {
 
       {!pendingPair && !state.setup && finder === "code" ? (
         <section className="stack">
-          <h1>Enter code</h1>
+          <h1>Enter the code</h1>
+          <p className="banner">The laptop chooses this phone's job.</p>
           <label className="field">
             Laptop address
             <input
@@ -851,21 +897,16 @@ export function App() {
             type="button"
             className="wide"
             onClick={() =>
-              void loadDiscovery(hubAddress)
-                .then((next) => {
-                  setRaces(next);
-                  setFinder("pick");
-                })
-                .catch((caught) =>
-                  setError(
-                    caught instanceof Error
-                      ? caught.message
-                      : "That laptop did not answer.",
-                  ),
-                )
+              void askLaptop().catch((caught) =>
+                setError(
+                  caught instanceof Error
+                    ? caught.message
+                    : "That laptop did not answer.",
+                ),
+              )
             }
           >
-            Show stations
+            Pair
           </button>
         </section>
       ) : null}
@@ -910,10 +951,10 @@ export function App() {
 
       {!pendingPair && !state.setup && !finder ? (
         <section className="stack">
-          <h1>Set up this check</h1>
+          <h1>Set up this phone</h1>
           <p>
-            Find the laptop on this Wi-Fi, or enter its address and the 6-digit code.
-            Nothing locks until you confirm.
+            Find the laptop on this Wi-Fi, then type the 6-digit code. The laptop chooses
+            this phone's job.
           </p>
           <button
             type="button"
@@ -933,7 +974,14 @@ export function App() {
 
       {state.setup && !state.live ? (
         <section className="stack">
-          <h1>{state.setup.checkName}</h1>
+          <h1 className="you-are">
+            You are:{" "}
+            {state.setup.role === "start"
+              ? "START"
+              : state.setup.role === "finish"
+                ? "FINISH"
+                : state.setup.checkName}
+          </h1>
           <p>
             {state.setup.eventName} · {state.setup.raceName}
           </p>
@@ -1045,7 +1093,7 @@ export function App() {
 
       {state.setup && state.live ? (
         <>
-          <header className="phone-head">
+          <header className={`station-band ${state.setup.role}`}>
             <h1>
               {state.setup.role === "start"
                 ? "Start"
@@ -1054,7 +1102,16 @@ export function App() {
                   : state.setup.checkName}
             </h1>
             <RaceClock
-              startedAt={state.setup.raceStartedAt}
+              startedAt={
+                stationRole(state) === "start"
+                  ? earliest(
+                      state.rowStarts
+                        .filter((entry) => !entry.voided)
+                        .map((entry) => entry.correctedAt ?? entry.timestamp),
+                      state.setup.raceStartedAt,
+                    )
+                  : state.setup.raceStartedAt
+              }
               limitMinutes={state.setup.timeLimitMinutes}
               endedAt={state.setup.raceEndedAt}
             />
@@ -1095,11 +1152,22 @@ export function App() {
             · roster v{state.roster?.version ?? 0}
             {" · "}
             {unsyncedCount(state) === 0
-              ? "All synced"
-              : `${unsyncedCount(state)} unsynced`}
+              ? "All saved"
+              : `${unsyncedCount(state)} waiting to send`}
             {offsetWarn ? " · clock needs review" : ""}
             {state.settings.practiceMode ? " · PRACTICE" : ""}
           </p>
+          <button
+            type="button"
+            className="wide"
+            disabled={busy}
+            onClick={() => void syncNow()}
+          >
+            {busy ? "Syncing…" : unsyncedCount(state) === 0 ? "All saved ✓" : "Sync"}
+          </button>
+          <button type="button" className="help" onClick={() => setHelpOpen(true)}>
+            ?
+          </button>
           {state.settings.practiceMode ? (
             <p className="banner warn">Practice. These punches are not scored.</p>
           ) : null}
@@ -1142,10 +1210,25 @@ export function App() {
           aria-label="Menu"
           onClick={() => setMenuOpen((open) => !open)}
         >
-          ☰
+          {state?.setup?.adminPinHash ? "☰ 🔒" : "☰"}
         </button>
       </nav>
 
+      {helpOpen ? (
+        <div className="dialog">
+          <div className="card" role="dialog" aria-label="Help">
+            <h2>This screen</h2>
+            <p>
+              {state.setup?.role === "start"
+                ? "Tap START ROW when that row leaves. A late rider uses Late starter. Green means saved. Red means look again."
+                : "Type the rider number and press the big button. Green means saved. Red means the number needs a look. Tap Sync when you are back in Wi-Fi range."}
+            </p>
+            <button type="button" className="wide" onClick={() => setHelpOpen(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
       {doubleTap ? (
         <div className="dialog">
           <div className="card" role="alertdialog" aria-label="Possible double punch">
@@ -1163,7 +1246,14 @@ export function App() {
             >
               Save another
             </button>
-            <button type="button" className="wide alt" onClick={() => setDoubleTap(null)}>
+            <button
+              type="button"
+              className="wide alt"
+              onClick={() => {
+                setDoubleTap(null);
+                setDigits("");
+              }}
+            >
               Cancel
             </button>
           </div>
@@ -1349,6 +1439,11 @@ function RaceClock({
       {remain === null ? "" : ` · left ${clockText(remain)}`}
     </p>
   );
+}
+
+function earliest(local: string[], fromLaptop: string | null): string | null {
+  const times = [...local, ...(fromLaptop ? [fromLaptop] : [])].filter(Boolean).sort();
+  return times[0] ?? null;
 }
 
 function clockText(total: number): string {
