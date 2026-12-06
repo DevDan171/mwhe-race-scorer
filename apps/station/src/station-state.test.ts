@@ -24,6 +24,7 @@ import {
   archiveStation,
   loadStation,
   lockSetup,
+  mergeSyncState,
   markRevoked,
   persistStation,
   resetAllowed,
@@ -484,6 +485,70 @@ describe("start and finish stations", () => {
       '"riderNumber":8',
     );
     expect(exportPunchQr(practicing.state, LATER).join("")).toContain('"riderNumber":7');
+  });
+
+  it("keeps a void made during sync and sends it next time", () => {
+    const live = goLive(
+      lockSetup(freshStation(DEVICE), startPairing(), NOW, "0.4.0"),
+      "0.4.0",
+    );
+    const punched = decidePunch(live, "7", NOW, false);
+    if (!punched.ok) throw new Error("expected a punch");
+    const row = recordRowGo(punched.state, 1, NOW, false);
+    if (!row.ok) throw new Error("expected a row");
+    const rider = recordRiderStart(row.state, "12", LATER, false);
+    if (!rider.ok) throw new Error("expected a rider start");
+    const saved = rider.state;
+    const synced = applySyncResult(saved, {
+      schemaVersion: 1,
+      type: "sync_result",
+      hubVersion: "0.4.0",
+      laptopNow: LATER,
+      clockOffsetMs: 0,
+      clockOffsetWarnMs: 2000,
+      goLiveAllowed: true,
+      reason: null,
+      accepted: 1,
+      duplicates: 0,
+      voidsApplied: 0,
+      rosterDeltas: [],
+    });
+    const punchVoid = voidLatestPunch(saved);
+    const startVoid = voidLatestStart(punchVoid?.state ?? saved);
+    const bothVoid = voidLatestStart(startVoid?.state ?? saved);
+    const latest = bothVoid?.state ?? saved;
+    const merged = mergeSyncState(latest, synced);
+    expect(merged.punches.every((punch) => punch.voided)).toBe(true);
+    expect(merged.rowStarts.every((start) => start.voided)).toBe(true);
+    expect(merged.riderStarts.every((start) => start.voided)).toBe(true);
+    const pending = new Set(merged.pendingVoidIds);
+    expect(pending.has(punched.punch.uuid)).toBe(true);
+    expect(merged.rowStarts.every((start) => pending.has(start.uuid))).toBe(true);
+    expect(merged.riderStarts.every((start) => pending.has(start.uuid))).toBe(true);
+    expect(merged.syncedIds).toEqual(synced.syncedIds);
+    const nextPush = {
+      punches: merged.punches,
+      rowStarts: merged.rowStarts,
+      riderStarts: merged.riderStarts,
+    };
+    expect(nextPush.punches.map((punch) => punch.voided)).toEqual([true]);
+    expect(nextPush.rowStarts.map((start) => start.voided)).toEqual([true]);
+    expect(nextPush.riderStarts.map((start) => start.voided)).toEqual([true]);
+  });
+
+  it("keeps a time saved while a sync is still running", () => {
+    const first = decidePunch(liveState(), "7", NOW, false);
+    if (!first.ok) throw new Error("expected a punch");
+    const during = decidePunch(first.state, "8", LATER, false);
+    if (!during.ok) throw new Error("expected a second punch");
+    const merged = mergeSyncState(during.state, {
+      ...first.state,
+      syncedIds: [first.punch.uuid],
+      lastSyncAt: LATER,
+    });
+    expect(merged.punches.map((punch) => punch.riderNumber)).toEqual([7, 8]);
+    expect(merged.syncedIds).toEqual([first.punch.uuid]);
+    expect(unsyncedCount(merged)).toBe(1);
   });
 
   it("acks an unknown number so reset unlocks after sync", () => {

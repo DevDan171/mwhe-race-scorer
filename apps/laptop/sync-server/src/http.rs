@@ -286,7 +286,7 @@ mod tests {
 
     #[tokio::test]
     async fn discover_pair_request_approve_and_pair_use_the_router() {
-        let hub = share(Hub::new("0.5.0"));
+        let hub = share(Hub::new("0.6.0"));
         hub.write().await.set_discovery(serde_json::json!([
             { "eventName": "Gnaw Bone", "raceName": "Championship" }
         ]));
@@ -350,7 +350,7 @@ mod tests {
             "eventId": "evt-1",
             "raceId": "race-1",
             "checkId": "cp1",
-            "appVersion": "0.5.0",
+            "appVersion": "0.6.0",
             "deviceNow": now_iso(),
             "rosterVersion": 0
         });
@@ -413,7 +413,7 @@ mod tests {
 
     #[tokio::test]
     async fn code_pairing_a_start_phone_includes_the_row_plan() {
-        let hub = share(Hub::new("0.5.0"));
+        let hub = share(Hub::new("0.6.0"));
         hub.write()
             .await
             .set_pairing_code("654321", "2099-01-01T00:00:00.000Z")
@@ -467,7 +467,7 @@ mod tests {
 
     #[tokio::test]
     async fn discover_allows_the_phone_cors_preflight() {
-        let app = router(share(Hub::new("0.5.0")));
+        let app = router(share(Hub::new("0.6.0")));
         let response = app
             .oneshot(
                 axum::http::Request::builder()

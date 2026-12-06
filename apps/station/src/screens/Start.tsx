@@ -78,9 +78,9 @@ export function StartBoard({
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
             .map((entry) => (
               <p key={entry.uuid} className="queue-row">
-                #{entry.riderNumber} added to{" "}
-                {entry.assignedRow == null ? "the next slot" : `Row ${entry.assignedRow}`}
-                , started {clock(entry.timestamp)}
+                {entry.assignedRow == null
+                  ? `#${entry.riderNumber} — no row, start time used for now`
+                  : `#${entry.riderNumber} added to Row ${entry.assignedRow}, started ${clock(entry.timestamp)}`}
               </p>
             ))}
           {sentRows.map((entry) => (

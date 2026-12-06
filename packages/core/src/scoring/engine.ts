@@ -95,7 +95,15 @@ export function scoreRace(input: ScoreRaceInput): ScoreRaceResult {
     classOf: (riderNumber) => registered.get(riderNumber)?.class ?? null,
   });
   for (const [riderNumber, slot] of late) {
-    if (slot.startedAt) derivedStarts.set(riderNumber, slot.startedAt);
+    if (!slot.startedAt) continue;
+    derivedStarts.set(riderNumber, slot.startedAt);
+    if (slot.provisional) {
+      warnings.push({
+        code: "no_row_start",
+        riderNumber,
+        startedAt: slot.startedAt,
+      });
+    }
   }
 
   const riderNumbers = new Set<number>([...registered.keys(), ...punchesByRider.keys()]);

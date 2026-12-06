@@ -175,6 +175,15 @@ async function dispatch(
   if (path === "/__mwhe/void") {
     return { status: 200, body: host.voidPunch(String(body.uuid ?? "")) };
   }
+  if (path === "/__mwhe/unvoid") {
+    return { status: 200, body: host.unvoidPunch(String(body.uuid ?? "")) };
+  }
+  if (path === "/__mwhe/clear-manual-start") {
+    return {
+      status: 200,
+      body: host.clearManualStart(Number(body.riderNumber ?? 0)),
+    };
+  }
   if (path === "/__mwhe/forget") {
     return { status: 200, body: host.forgetStation(String(body.pairingId ?? "")) };
   }
@@ -194,7 +203,20 @@ async function dispatch(
     };
   }
   if (path === "/__mwhe/pair-approve") {
-    return { status: 200, body: host.approvePair(String(body.requestId ?? "")) };
+    const assignment =
+      typeof body.checkId === "string" && typeof body.checkName === "string"
+        ? {
+            checkId: body.checkId,
+            checkName: body.checkName,
+            role: (body.role === "start" || body.role === "finish"
+              ? body.role
+              : "check") as "start" | "check" | "finish",
+          }
+        : undefined;
+    return {
+      status: 200,
+      body: host.approvePair(String(body.requestId ?? ""), assignment),
+    };
   }
   if (path === "/__mwhe/pair-deny") {
     return { status: 200, body: host.denyPair(String(body.requestId ?? "")) };

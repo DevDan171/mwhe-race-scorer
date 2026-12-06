@@ -190,6 +190,8 @@ export {
   syncHubSchema,
   updateClockWarnMs,
   voidPunch,
+  unvoidPunch,
+  clearManualStart,
   voidRiderStart,
   voidRowStart,
   type DiscoveryRace,

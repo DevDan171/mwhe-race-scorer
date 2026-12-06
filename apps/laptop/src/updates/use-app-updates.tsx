@@ -1,17 +1,8 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { APP_VERSION } from "../app-version";
 import { isTauri } from "../platform";
-import { useSync } from "../sync/provider";
+import { useSync } from "../sync/use-sync";
 import { useHub } from "../use-hub";
 import { cacheMatchingStationApk } from "./cache-station-apk";
 import { releaseNotesUrl, UPDATE_OFFLINE, updateErrorMessage } from "./messages";
@@ -52,7 +43,7 @@ export interface AppUpdates {
   openNotes: () => void;
 }
 
-const UpdatesContext = createContext<AppUpdates | null>(null);
+import { UpdatesContext } from "./updates-context";
 
 export function UpdatesProvider({ children }: { children: ReactNode }) {
   const hub = useHub();
@@ -202,12 +193,6 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   );
 
   return <UpdatesContext.Provider value={value}>{children}</UpdatesContext.Provider>;
-}
-
-export function useAppUpdates(): AppUpdates {
-  const value = useContext(UpdatesContext);
-  if (!value) throw new Error("useAppUpdates must be used inside UpdatesProvider");
-  return value;
 }
 
 async function findUpdate(): Promise<FoundUpdate | null> {

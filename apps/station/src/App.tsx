@@ -33,6 +33,7 @@ import {
   archiveStation,
   loadStation,
   lockSetup,
+  mergeSyncState,
   persistStation,
   recordRiderStart,
   recordRowGo,
@@ -67,10 +68,18 @@ export function App() {
   const [tint, setTint] = useState<"ok" | "bad" | null>(null);
   const [lastLine, setLastLine] = useState<string | null>(null);
   const tintToken = useRef(0);
+  const punchRef = useRef<(confirm: boolean) => Promise<void>>(async () => undefined);
+  const startRiderRef = useRef<(confirm: boolean) => Promise<void>>(
+    async () => undefined,
+  );
   const [doubleTap, setDoubleTap] = useState<string | null>(null);
   const [undoOpen, setUndoOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [menuPin, setMenuPin] = useState("");
+  const [menuUnlocked, setMenuUnlocked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [updateOffer, setUpdateOffer] = useState<StationUpdateManifest | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [debugBuild, setDebugBuild] = useState(false);
@@ -231,6 +240,12 @@ export function App() {
   }, [state?.live, state?.setup, state?.setup?.raceEndedAt]);
 
   useEffect(() => {
+    if (menuOpen) return;
+    setMenuUnlocked(false);
+    setMenuPin("");
+  }, [menuOpen]);
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (!stateRef.current?.live || panel !== "punch") return;
       if (event.key >= "0" && event.key <= "9") {
@@ -238,8 +253,8 @@ export function App() {
       } else if (event.key === "Backspace") {
         setDigits((current) => current.slice(0, -1));
       } else if (event.key === "Enter") {
-        if (stateRef.current.setup?.role === "start") void startRider(false);
-        else void punch(false);
+        if (stateRef.current.setup?.role === "start") void startRiderRef.current(false);
+        else void punchRef.current(false);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -407,6 +422,21 @@ export function App() {
     setFinder("pick");
   }
 
+  punchRef.current = punch;
+  startRiderRef.current = startRider;
+
+  async function askLaptop() {
+    const listed = await loadDiscovery(hubAddress);
+    const race = listed[0];
+    if (!race) throw new Error("That laptop has no race yet.");
+    setRaces(listed);
+    await submitPair(
+      race,
+      { checkId: "assign", checkName: "Assign", role: "check" },
+      pairCode,
+    );
+  }
+
   async function submitPair(
     race: DiscoveryRace,
     station: DiscoveryRace["stations"][number],
@@ -536,26 +566,15 @@ export function App() {
 
   async function syncNow(): Promise<boolean> {
     const current = stateRef.current;
-    if (!current) return false;
-    setBusy(true);
+    if (!current || syncing) return false;
+    setSyncing(true);
     setError(null);
     try {
       const outcome = await syncWithHub(current, {
         deviceNow: new Date().toISOString(),
         batteryPercent: await readBattery(),
       });
-      await commit((latest) => ({
-        ...latest,
-        punches: outcome.state.punches,
-        rowStarts: outcome.state.rowStarts,
-        riderStarts: outcome.state.riderStarts,
-        roster: outcome.state.roster,
-        setup: outcome.state.setup,
-        lastSyncAt: outcome.state.lastSyncAt,
-        pendingVoidIds: outcome.state.pendingVoidIds,
-        syncedIds: outcome.state.syncedIds,
-        live: outcome.state.setup?.goLiveAllowed ? latest.live : false,
-      }));
+      await commit((latest) => mergeSyncState(latest, outcome.state));
       if (outcome.ok) setNotice(outcome.message);
       else setError(outcome.message);
       return outcome.ok;
@@ -563,16 +582,21 @@ export function App() {
       setError(
         caught instanceof Error
           ? caught.message
-          : "Can't reach the laptop. Punches stay on this phone.",
+          : "Laptop didn't answer, try again in range.",
       );
       return false;
     } finally {
-      setBusy(false);
+      setSyncing(false);
     }
   }
 
   async function syncThenReset() {
-    if (resetWord.trim().toUpperCase() !== "RESET") {
+    const pinOn = Boolean(stateRef.current?.setup?.adminPinHash);
+    if (pinOn && !pinOk) {
+      setError("Enter the director PIN.");
+      return;
+    }
+    if (!pinOn && resetWord.trim().toUpperCase() !== "RESET") {
       setError("Type RESET before syncing and resetting.");
       return;
     }
@@ -707,14 +731,44 @@ export function App() {
               ? `${state.setup.checkName} · ${state.setup.raceName}`
               : "Not paired yet"}
           </p>
-          <p>Version {APP_VERSION}</p>
+          <p>v{APP_VERSION}</p>
           <p>
             {unsyncedCount(state) === 0
               ? "Everything saved here is on the laptop."
-              : `${unsyncedCount(state)} not on the laptop yet.`}
+              : `${unsyncedCount(state)} waiting to send. Tap Sync when this phone is in range.`}
           </p>
           <p>Laptop {state.setup?.hubUrl ?? "not paired"}</p>
-          {state.setup ? (
+          {state.setup?.adminPinHash && !menuUnlocked ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void adminPinOk(menuPin, state.setup?.adminPinHash ?? null).then((ok) => {
+                  if (ok) setMenuUnlocked(true);
+                  else setError("That PIN is not the one on the laptop.");
+                });
+              }}
+            >
+              <p>🔒 Director PIN</p>
+              <label className="field">
+                PIN
+                <input
+                  value={menuPin}
+                  onChange={(event) => setMenuPin(event.target.value)}
+                  inputMode="numeric"
+                />
+              </label>
+              <button type="submit" className="wide">
+                Unlock
+              </button>
+              <button
+                type="button"
+                className="wide alt"
+                onClick={() => setMenuOpen(false)}
+              >
+                Close
+              </button>
+            </form>
+          ) : state.setup ? (
             <ResetScreen
               state={state}
               word={resetWord}
@@ -831,7 +885,8 @@ export function App() {
 
       {!pendingPair && !state.setup && finder === "code" ? (
         <section className="stack">
-          <h1>Enter code</h1>
+          <h1>Enter the code</h1>
+          <p className="banner">The laptop chooses this phone's job.</p>
           <label className="field">
             Laptop address
             <input
@@ -851,21 +906,16 @@ export function App() {
             type="button"
             className="wide"
             onClick={() =>
-              void loadDiscovery(hubAddress)
-                .then((next) => {
-                  setRaces(next);
-                  setFinder("pick");
-                })
-                .catch((caught) =>
-                  setError(
-                    caught instanceof Error
-                      ? caught.message
-                      : "That laptop did not answer.",
-                  ),
-                )
+              void askLaptop().catch((caught) =>
+                setError(
+                  caught instanceof Error
+                    ? caught.message
+                    : "That laptop did not answer.",
+                ),
+              )
             }
           >
-            Show stations
+            Pair
           </button>
         </section>
       ) : null}
@@ -910,10 +960,10 @@ export function App() {
 
       {!pendingPair && !state.setup && !finder ? (
         <section className="stack">
-          <h1>Set up this check</h1>
+          <h1>Set up this phone</h1>
           <p>
-            Find the laptop on this Wi-Fi, or enter its address and the 6-digit code.
-            Nothing locks until you confirm.
+            Find the laptop on this Wi-Fi, then type the 6-digit code. The laptop chooses
+            this phone's job.
           </p>
           <button
             type="button"
@@ -933,7 +983,14 @@ export function App() {
 
       {state.setup && !state.live ? (
         <section className="stack">
-          <h1>{state.setup.checkName}</h1>
+          <h1 className="you-are">
+            You are:{" "}
+            {state.setup.role === "start"
+              ? "START"
+              : state.setup.role === "finish"
+                ? "FINISH"
+                : state.setup.checkName}
+          </h1>
           <p>
             {state.setup.eventName} · {state.setup.raceName}
           </p>
@@ -969,10 +1026,10 @@ export function App() {
           <button
             type="button"
             className="wide alt"
-            disabled={busy}
+            disabled={syncing}
             onClick={() => void syncNow()}
           >
-            {busy ? "Syncing…" : "Sync with the laptop"}
+            {syncing ? "Syncing…" : "Sync with the laptop"}
           </button>
           <DoubleTapField
             seconds={state.settings.doubleTapWindowMs / 1000}
@@ -1045,7 +1102,7 @@ export function App() {
 
       {state.setup && state.live ? (
         <>
-          <header className="phone-head">
+          <header className={`station-band ${state.setup.role}`}>
             <h1>
               {state.setup.role === "start"
                 ? "Start"
@@ -1054,7 +1111,16 @@ export function App() {
                   : state.setup.checkName}
             </h1>
             <RaceClock
-              startedAt={state.setup.raceStartedAt}
+              startedAt={
+                stationRole(state) === "start"
+                  ? earliest(
+                      state.rowStarts
+                        .filter((entry) => !entry.voided)
+                        .map((entry) => entry.correctedAt ?? entry.timestamp),
+                      state.setup.raceStartedAt,
+                    )
+                  : state.setup.raceStartedAt
+              }
               limitMinutes={state.setup.timeLimitMinutes}
               endedAt={state.setup.raceEndedAt}
             />
@@ -1072,7 +1138,7 @@ export function App() {
           ) : null}
           {state.setup.raceEndedAt ? (
             <p className="banner warn">
-              This race has ended. Later punches stay on the phone and are not scored.
+              This race has ended. Later times stay on the phone and are not scored.
             </p>
           ) : null}
           <p className="muted">
@@ -1082,24 +1148,28 @@ export function App() {
                   ? state.rowStarts.filter((entry) => !entry.voided).length +
                     state.riderStarts.filter((entry) => !entry.voided).length
                   : activePunchCount(state);
-              const noun =
-                stationRole(state) === "start"
-                  ? count === 1
-                    ? "start"
-                    : "starts"
-                  : count === 1
-                    ? "punch"
-                    : "punches";
+              const noun = count === 1 ? "time" : "times";
               return `${count} ${noun}`;
             })()}{" "}
             · roster v{state.roster?.version ?? 0}
             {" · "}
             {unsyncedCount(state) === 0
-              ? "All synced"
-              : `${unsyncedCount(state)} unsynced`}
+              ? "All saved"
+              : `${unsyncedCount(state)} waiting to send`}
             {offsetWarn ? " · clock needs review" : ""}
             {state.settings.practiceMode ? " · PRACTICE" : ""}
           </p>
+          <button
+            type="button"
+            className="wide"
+            disabled={syncing}
+            onClick={() => void syncNow()}
+          >
+            {syncing ? "Syncing…" : unsyncedCount(state) === 0 ? "All saved ✓" : "Sync"}
+          </button>
+          <button type="button" className="help" onClick={() => setHelpOpen(true)}>
+            ?
+          </button>
           {state.settings.practiceMode ? (
             <p className="banner warn">Practice. These punches are not scored.</p>
           ) : null}
@@ -1140,12 +1210,35 @@ export function App() {
           type="button"
           aria-expanded={menuOpen}
           aria-label="Menu"
-          onClick={() => setMenuOpen((open) => !open)}
+          onClick={() => {
+            setMenuOpen((open) => {
+              if (open) {
+                setMenuUnlocked(false);
+                setMenuPin("");
+              }
+              return !open;
+            });
+          }}
         >
-          ☰
+          {state?.setup?.adminPinHash ? "☰ 🔒" : "☰"}
         </button>
       </nav>
 
+      {helpOpen ? (
+        <div className="dialog">
+          <div className="card" role="dialog" aria-label="Help">
+            <h2>This screen</h2>
+            <p>
+              {state.setup?.role === "start"
+                ? "Tap START ROW when that row leaves. A late rider uses Late starter. Green means saved. Red means look again."
+                : "Type the rider number and press the big button. Green means saved. Red means the number needs a look. Tap Sync when you are back in Wi-Fi range."}
+            </p>
+            <button type="button" className="wide" onClick={() => setHelpOpen(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
       {doubleTap ? (
         <div className="dialog">
           <div className="card" role="alertdialog" aria-label="Possible double punch">
@@ -1163,7 +1256,14 @@ export function App() {
             >
               Save another
             </button>
-            <button type="button" className="wide alt" onClick={() => setDoubleTap(null)}>
+            <button
+              type="button"
+              className="wide alt"
+              onClick={() => {
+                setDoubleTap(null);
+                setDigits("");
+              }}
+            >
               Cancel
             </button>
           </div>
@@ -1349,6 +1449,11 @@ function RaceClock({
       {remain === null ? "" : ` · left ${clockText(remain)}`}
     </p>
   );
+}
+
+function earliest(local: string[], fromLaptop: string | null): string | null {
+  const times = [...local, ...(fromLaptop ? [fromLaptop] : [])].filter(Boolean).sort();
+  return times[0] ?? null;
 }
 
 function clockText(total: number): string {

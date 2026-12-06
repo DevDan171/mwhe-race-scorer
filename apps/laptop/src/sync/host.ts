@@ -30,6 +30,8 @@ import {
   storedFromHub,
   updateClockWarnMs,
   voidPunch,
+  unvoidPunch,
+  clearManualStart,
   voidRiderStart,
   voidRowStart,
   type DiscoveryRace,
@@ -94,7 +96,14 @@ export interface SyncHost {
   setDiscovery(races: readonly DiscoveryRace[]): SyncView;
   setPairingCode(code: string, expiresAt: string): SyncView;
   setAdminPin(pin: string | null): Promise<SyncView>;
-  approvePair(requestId: string): SyncView;
+  approvePair(
+    requestId: string,
+    assignment?: {
+      checkId: string;
+      checkName: string;
+      role: "start" | "check" | "finish";
+    },
+  ): SyncView;
   denyPair(requestId: string): SyncView;
   clearPractice(): SyncView;
   endRace(endedAt: string): SyncView;
@@ -102,6 +111,8 @@ export interface SyncHost {
   setStationUpdate(manifest: StationUpdateManifest, apk: Uint8Array): void;
   addPaperPunch(punch: Punch): SyncView;
   voidPunch(uuid: string): SyncView;
+  unvoidPunch(uuid: string): SyncView;
+  clearManualStart(riderNumber: number): SyncView;
   handle(request: Omit<SyncHttpRequest, "laptopNow"> & { laptopNow?: string }): {
     status: number;
     body: unknown;
@@ -256,8 +267,8 @@ export function createSyncHost(
       hub = await setAdminPin(hub, pin);
       return view();
     },
-    approvePair(requestId) {
-      hub = approvePairRequest(hub, requestId, now());
+    approvePair(requestId, assignment) {
+      hub = approvePairRequest(hub, requestId, now(), assignment);
       return view();
     },
     denyPair(requestId) {
@@ -288,6 +299,14 @@ export function createSyncHost(
     },
     voidPunch(uuid) {
       hub = voidPunch(hub, uuid);
+      return view();
+    },
+    unvoidPunch(uuid) {
+      hub = unvoidPunch(hub, uuid);
+      return view();
+    },
+    clearManualStart(riderNumber) {
+      hub = clearManualStart(hub, riderNumber);
       return view();
     },
     handle(request) {

@@ -409,6 +409,24 @@ export function voidPunch(hub: SyncHub, uuid: string): SyncHub {
   return { ...hub, punches };
 }
 
+export function unvoidPunch(hub: SyncHub, uuid: string): SyncHub {
+  let found = false;
+  const punches = hub.punches.map((punch) => {
+    if (punch.uuid !== uuid) return punch;
+    found = true;
+    return { ...punch, voided: false };
+  });
+  if (!found) throw new Error("That punch is not on this laptop.");
+  return { ...hub, punches };
+}
+
+export function clearManualStart(hub: SyncHub, riderNumber: number): SyncHub {
+  return {
+    ...hub,
+    manualStarts: hub.manualStarts.filter((entry) => entry.riderNumber !== riderNumber),
+  };
+}
+
 export function setDiscoveryRaces(
   hub: SyncHub,
   races: readonly DiscoveryRace[],
@@ -579,6 +597,13 @@ export function submitPairRequest(hub: SyncHub, body: unknown, now: string): Hub
     }
     const request = storedRequest(ask, now);
     const withRequest = { ...current, pairRequests: [...current.pairRequests, request] };
+    if (ask.checkId === "assign") {
+      return {
+        hub: withRequest,
+        status: 202,
+        body: { status: "pending", requestId: request.id, expiresAt: request.expiresAt },
+      };
+    }
     const issued = issuePairing(withRequest, request, now);
     const saved = issued.pairRequests.find((entry) => entry.id === request.id);
     return {
@@ -612,13 +637,23 @@ export function approvePairRequest(
   hub: SyncHub,
   requestId: string,
   now: string,
+  assignment?: { checkId: string; checkName: string; role: StationRole },
 ): SyncHub {
   const current = expireRequests(hub, now);
   const request = current.pairRequests.find((entry) => entry.id === requestId);
   if (!request || request.status !== "pending") {
     throw new Error("That pairing request is no longer waiting.");
   }
-  return issuePairing(current, request, now);
+  const chosen = assignment
+    ? {
+        ...current,
+        pairRequests: current.pairRequests.map((entry) =>
+          entry.id === requestId ? { ...entry, ...assignment } : entry,
+        ),
+      }
+    : current;
+  const next = chosen.pairRequests.find((entry) => entry.id === requestId) ?? request;
+  return issuePairing(chosen, next, now);
 }
 
 export function denyPairRequest(hub: SyncHub, requestId: string, now: string): SyncHub {
@@ -862,7 +897,7 @@ export function applyPunchPush(
     adminPinHash: hub.settings.adminPinHash,
     startRows: startRowsForDiscovery(hub, station.raceId, station.role),
     acceptedStarts,
-    ...raceClockFields(hub, station.raceId),
+    ...raceClockFields({ ...hub, rowStarts, riderStarts }, station.raceId),
   });
   const refreshed = stationRecordSchema.parse({
     ...next,

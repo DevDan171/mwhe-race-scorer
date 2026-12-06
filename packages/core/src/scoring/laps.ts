@@ -74,6 +74,10 @@ export function assignLapPasses(args: {
         counts: false,
         reason: "out_of_order",
       });
+      if (index === args.course.length - 1) {
+        lap += 1;
+        nextIndex = 0;
+      }
       continue;
     }
     passes.push({

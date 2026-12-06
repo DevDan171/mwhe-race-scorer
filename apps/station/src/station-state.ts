@@ -200,6 +200,45 @@ export function endLive(state: StationState): StationState {
   return { ...state, live: false };
 }
 
+/** Keep times saved while a sync was in flight. A newer local copy wins. */
+export function mergeSyncState(latest: StationState, synced: StationState): StationState {
+  const punches = mergeLocalFirst(latest.punches, synced.punches);
+  const rowStarts = mergeLocalFirst(latest.rowStarts, synced.rowStarts);
+  const riderStarts = mergeLocalFirst(latest.riderStarts, synced.riderStarts);
+  const confirmed = new Set(
+    [...synced.punches, ...synced.rowStarts, ...synced.riderStarts]
+      .filter((item) => item.voided)
+      .map((item) => item.uuid),
+  );
+  const freshVoids = [...punches, ...rowStarts, ...riderStarts]
+    .filter((item) => item.voided)
+    .map((item) => item.uuid)
+    .filter((uuid) => !confirmed.has(uuid));
+  const pendingVoidIds = [
+    ...new Set([...latest.pendingVoidIds, ...synced.pendingVoidIds, ...freshVoids]),
+  ].filter((uuid) => !confirmed.has(uuid));
+  return {
+    ...latest,
+    punches,
+    rowStarts,
+    riderStarts,
+    roster: synced.roster,
+    setup: synced.setup,
+    lastSyncAt: synced.lastSyncAt,
+    pendingVoidIds,
+    syncedIds: synced.syncedIds,
+    live: synced.setup?.goLiveAllowed ? latest.live : false,
+  };
+}
+
+function mergeLocalFirst<T extends { uuid: string }>(
+  latest: readonly T[],
+  synced: readonly T[],
+): T[] {
+  const seen = new Set(latest.map((item) => item.uuid));
+  return [...latest, ...synced.filter((item) => !seen.has(item.uuid))];
+}
+
 export function unsyncedCount(state: StationState): number {
   const punches = state.punches.filter((punch) => !punch.practice);
   const items = [...punches, ...state.rowStarts, ...state.riderStarts];
@@ -471,8 +510,12 @@ export function recordRiderStart(
     rowStarts: state.rowStarts,
     rowGapSeconds: state.setup.rowGapSeconds,
     noRowAlreadySlotted: earlier,
+    keyedAt: now,
   });
-  const startedAt = slot.startedAt ?? now;
+  const startedAt = slot.provisional ? now : (slot.startedAt ?? now);
+  const correctedAt = slot.provisional
+    ? correctPhoneTime(now, state.setup.clockOffsetMs)
+    : startedAt;
   const start = riderStartSchema.parse({
     schemaVersion: 1,
     uuid: crypto.randomUUID(),
@@ -480,7 +523,7 @@ export function recordRiderStart(
     raceId: state.setup.raceId,
     riderNumber,
     timestamp: startedAt,
-    correctedAt: correctPhoneTime(startedAt, state.setup.clockOffsetMs),
+    correctedAt,
     createdAt: now,
     voided: false,
     deviceId: state.deviceId,
@@ -494,7 +537,9 @@ export function recordRiderStart(
   return {
     ok: true,
     label: `#${riderNumber}`,
-    detail: `#${riderNumber} ${who} added to ${slot.label}, started ${when}`,
+    detail: slot.provisional
+      ? `#${riderNumber} ${who}: no row for this class; start time ${when} used for now.`
+      : `#${riderNumber} ${who} added to ${slot.label}, started ${when}`,
     state: { ...state, riderStarts: [...state.riderStarts, start] },
   };
 }

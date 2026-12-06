@@ -164,15 +164,17 @@ describe("lap assignment and end modes", () => {
       }),
     );
     const row = result.payload.rows[0];
-    expect(row?.checks).toBe(2);
+    expect(row?.checks).toBe(1);
     expect(row?.checkResults.map((check) => check.unscoredReason ?? "counted")).toEqual([
       "counted",
       "too_soon",
       "out_of_order",
-      "counted",
+      "out_of_order",
     ]);
+    expect(row?.checkResults.map((check) => check.lap)).toEqual([1, 1, 1, 2]);
     expect(result.warnings.map((warning) => warning.code)).toEqual([
       "pass_too_soon",
+      "pass_out_of_order",
       "pass_out_of_order",
     ]);
   });

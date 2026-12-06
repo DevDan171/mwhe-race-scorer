@@ -264,6 +264,54 @@ ul.roster li {
   box-shadow: inset 0 0 0 10px #b00020;
 }
 
+.you-are {
+  font-size: 2.4rem;
+  line-height: 1.1;
+}
+
+.station-band {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 4px solid #111;
+}
+
+.station-band.start {
+  background: #1d4e89;
+  color: #fff;
+}
+
+.station-band.check {
+  background: #ffe14a;
+  color: #111;
+}
+
+.station-band.finish {
+  background: repeating-linear-gradient(45deg, #111 0 12px, #fff 12px 24px);
+  color: #111;
+}
+
+.station-band h1,
+.station-band .race-clock {
+  background: #fff;
+  color: #111;
+  padding: 4px 8px;
+}
+
+.help {
+  min-height: 64px;
+  min-width: 64px;
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.keypad button,
+.wide {
+  font-size: 1.4rem;
+}
+
 .phone-head {
   display: flex;
   justify-content: space-between;

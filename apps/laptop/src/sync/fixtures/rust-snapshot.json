@@ -1,0 +1,48 @@
+{
+  "settings": {
+    "clockOffsetWarnMs": 2000,
+    "minPassGapMs": 120000
+  },
+  "stations": [],
+  "punches": [],
+  "rowStarts": [],
+  "riderStarts": [],
+  "manualStarts": [],
+  "listeningUrls": [],
+  "hubVersion": "0.6.0",
+  "raceEndedAt": null,
+  "pairRequests": [
+    {
+      "checkId": "assign",
+      "checkName": "Assign",
+      "createdAt": "2026-06-14T15:00:00.000Z",
+      "deviceId": "phone-1",
+      "deviceName": "Pixel",
+      "eventId": "evt-1",
+      "eventName": "Event",
+      "expiresAt": "2026-06-14T15:02:00.000Z",
+      "hubUrl": "http://127.0.0.1:8788",
+      "id": "11111111-1111-4111-8111-111111111111",
+      "pairing": null,
+      "raceId": "race-1",
+      "raceName": "Race",
+      "role": "check",
+      "status": "pending"
+    }
+  ],
+  "discoveryRaces": [
+    {
+      "eventId": "evt-1",
+      "eventName": "Event",
+      "raceId": "race-1",
+      "raceName": "Race",
+      "stations": [
+        {
+          "checkId": "finish",
+          "checkName": "Finish",
+          "role": "finish"
+        }
+      ]
+    }
+  ]
+}

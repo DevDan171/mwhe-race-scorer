@@ -1002,3 +1002,99 @@ code {
   font-size: 1.4rem;
   font-weight: 800;
 }
+
+.stepbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+
+.stepbar ol {
+  display: flex;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.step {
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid #445;
+  background: transparent;
+  color: inherit;
+}
+
+.step.done {
+  background: #137333;
+  color: #fff;
+}
+
+.step.current {
+  background: #e4572e;
+  color: #fff;
+}
+
+.step-next {
+  min-height: 44px;
+}
+
+.step-version {
+  margin-left: auto;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.ready-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.ready-card {
+  border: 3px solid #111;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.ready-card.ok {
+  background: #137333;
+  color: #fff;
+}
+
+.ready-card.warn {
+  background: #ffe14a;
+  color: #111;
+}
+
+.ready-card.bad {
+  background: #9b0018;
+  color: #fff;
+}
+
+.quick-cards {
+  display: none;
+}
+
+@media print {
+  .sidebar,
+  .topbar,
+  .print-hide,
+  .ready-board,
+  .card,
+  .table-wrap {
+    display: none !important;
+  }
+
+  .quick-cards {
+    display: block;
+  }
+
+  .quick-card {
+    break-after: page;
+    font-size: 18px;
+  }
+}

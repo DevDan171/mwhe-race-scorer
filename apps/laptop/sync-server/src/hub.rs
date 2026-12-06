@@ -196,6 +196,9 @@ pub struct Snapshot {
     pub listening_urls: Vec<String>,
     pub hub_version: String,
     pub race_ended_at: Option<String>,
+    /// Pending pairing requests only, in the same shape the TypeScript hub stores.
+    pub pair_requests: Vec<Value>,
+    pub discovery_races: Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -242,6 +245,166 @@ pub struct PairingPayload {
     pub clock_offset_warn_ms: i64,
     pub role: String,
     pub start_rows: Vec<StartRowBrief>,
+}
+
+/// Pending pair record. Only the keys `pairRequestSchema` allows.
+fn stored_pair_request(body: &Value, id: &str, now: &str) -> Value {
+    let expires = body
+        .get("expiresAt")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| expires_after(now));
+    json!({
+        "id": id,
+        "deviceId": text_field(body, "deviceId"),
+        "deviceName": text_field(body, "deviceName"),
+        "eventId": text_field(body, "eventId"),
+        "eventName": text_field(body, "eventName"),
+        "raceId": text_field(body, "raceId"),
+        "raceName": text_field(body, "raceName"),
+        "checkId": text_field(body, "checkId"),
+        "checkName": text_field(body, "checkName"),
+        "role": body.get("role").and_then(Value::as_str).unwrap_or("check"),
+        "hubUrl": text_field(body, "hubUrl"),
+        "createdAt": now,
+        "expiresAt": expires,
+        "status": "pending",
+        "pairing": Value::Null,
+    })
+}
+
+fn clean_pair_request(entry: &Value) -> Value {
+    json!({
+        "id": entry.get("id").cloned().unwrap_or(Value::Null),
+        "deviceId": text_field(entry, "deviceId"),
+        "deviceName": text_field(entry, "deviceName"),
+        "eventId": text_field(entry, "eventId"),
+        "eventName": text_field(entry, "eventName"),
+        "raceId": text_field(entry, "raceId"),
+        "raceName": text_field(entry, "raceName"),
+        "checkId": text_field(entry, "checkId"),
+        "checkName": text_field(entry, "checkName"),
+        "role": entry.get("role").and_then(Value::as_str).unwrap_or("check"),
+        "hubUrl": text_field(entry, "hubUrl"),
+        "createdAt": text_field(entry, "createdAt"),
+        "expiresAt": entry
+            .get("expiresAt")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| text_field(entry, "createdAt")),
+        "status": entry.get("status").and_then(Value::as_str).unwrap_or("pending"),
+        "pairing": clean_pairing(entry.get("pairing")),
+    })
+}
+
+fn clean_pairing(value: Option<&Value>) -> Value {
+    let Some(pairing) = value else {
+        return Value::Null;
+    };
+    if pairing.is_null() {
+        return Value::Null;
+    }
+    let mut cleaned = json!({
+        "schemaVersion": pairing.get("schemaVersion").cloned().unwrap_or(json!(1)),
+        "type": "station_pairing",
+        "hubUrl": text_field(pairing, "hubUrl"),
+        "eventId": text_field(pairing, "eventId"),
+        "eventName": text_field(pairing, "eventName"),
+        "raceId": text_field(pairing, "raceId"),
+        "raceName": text_field(pairing, "raceName"),
+        "checkId": text_field(pairing, "checkId"),
+        "checkName": text_field(pairing, "checkName"),
+        "pairingSecret": text_field(pairing, "pairingSecret"),
+        "laptopNow": text_field(pairing, "laptopNow"),
+        "hubVersion": text_field(pairing, "hubVersion"),
+        "clockOffsetWarnMs": pairing.get("clockOffsetWarnMs").cloned().unwrap_or(json!(2000)),
+    });
+    if let Some(role) = pairing.get("role") {
+        cleaned["role"] = role.clone();
+    }
+    if let Some(rows) = pairing.get("startRows").and_then(clean_start_rows) {
+        cleaned["startRows"] = rows;
+    }
+    cleaned
+}
+
+fn clean_discovery(value: &Value) -> Value {
+    let Some(races) = value.as_array() else {
+        return json!([]);
+    };
+    json!(races
+        .iter()
+        .map(|race| {
+            let stations = race
+                .get("stations")
+                .and_then(Value::as_array)
+                .map(|stations| {
+                    stations
+                        .iter()
+                        .map(|station| {
+                            json!({
+                                "checkId": text_field(station, "checkId"),
+                                "checkName": text_field(station, "checkName"),
+                                "role": station.get("role").and_then(Value::as_str).unwrap_or("check"),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let mut cleaned = json!({
+                "eventId": text_field(race, "eventId"),
+                "eventName": text_field(race, "eventName"),
+                "raceId": text_field(race, "raceId"),
+                "raceName": text_field(race, "raceName"),
+                "stations": stations,
+            });
+            if let Some(rows) = race.get("startRows").and_then(clean_start_rows) {
+                cleaned["startRows"] = rows;
+            }
+            if let Some(gap) = race.get("rowGapSeconds") {
+                cleaned["rowGapSeconds"] = gap.clone();
+            }
+            if let Some(limit) = race.get("timeLimitMinutes") {
+                cleaned["timeLimitMinutes"] = limit.clone();
+            }
+            cleaned
+        })
+        .collect::<Vec<_>>())
+}
+
+fn clean_start_rows(value: &Value) -> Option<Value> {
+    let rows = value.as_array()?;
+    Some(json!(rows
+        .iter()
+        .map(|row| {
+            let mut cleaned = json!({
+                "order": row.get("order").cloned().unwrap_or(json!(0)),
+                "label": text_field(row, "label"),
+                "classes": row.get("classes").cloned().unwrap_or(json!([])),
+                "riderNumbers": row.get("riderNumbers").cloned().unwrap_or(json!([])),
+            });
+            if let Some(started) = row.get("startedAt") {
+                cleaned["startedAt"] = started.clone();
+            }
+            cleaned
+        })
+        .collect::<Vec<_>>()))
+}
+
+fn text_field(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn expires_after(now: &str) -> String {
+    DateTime::parse_from_rfc3339(now)
+        .map(|parsed| {
+            (parsed + chrono::Duration::seconds(120)).to_rfc3339_opts(SecondsFormat::Millis, true)
+        })
+        .unwrap_or_else(|_| now.to_string())
 }
 
 pub struct HttpReply {
@@ -347,6 +510,13 @@ impl Hub {
             listening_urls: urls.to_vec(),
             hub_version: self.hub_version.clone(),
             race_ended_at: self.race_ended_at.clone(),
+            pair_requests: self
+                .pair_requests
+                .iter()
+                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("pending"))
+                .map(clean_pair_request)
+                .collect(),
+            discovery_races: clean_discovery(&self.discovery_races),
         }
     }
 
@@ -505,6 +675,21 @@ impl Hub {
             .ok_or_else(|| "That punch is not on this laptop.".to_string())?;
         punch.voided = true;
         Ok(())
+    }
+
+    pub fn unvoid_punch(&mut self, uuid: &str) -> Result<(), String> {
+        let punch = self
+            .punches
+            .iter_mut()
+            .find(|punch| punch.uuid == uuid)
+            .ok_or_else(|| "That punch is not on this laptop.".to_string())?;
+        punch.voided = false;
+        Ok(())
+    }
+
+    pub fn clear_manual_start(&mut self, rider_number: i64) {
+        self.manual_starts
+            .retain(|entry| entry.rider_number != rider_number);
     }
 
     pub fn import_text(&mut self, text: &str) -> Result<(), String> {
@@ -702,12 +887,9 @@ impl Hub {
             }
         }
         let id = Uuid::new_v4().to_string();
-        let mut request = body;
-        request["id"] = json!(id);
-        request["status"] = json!("pending");
-        request["createdAt"] = json!(now);
-        request["pairing"] = Value::Null;
-        if code.is_some() {
+        let request = stored_pair_request(&body, &id, now);
+        let assign = request.get("checkId").and_then(Value::as_str) == Some("assign");
+        if code.is_some() && !assign {
             self.pair_requests.push(request);
             return self.approve_request(&id, now);
         }
@@ -716,6 +898,26 @@ impl Hub {
             status: 202,
             body: json!({ "status": "pending", "requestId": id }),
         }
+    }
+
+    pub fn approve_assigned(
+        &mut self,
+        id: &str,
+        now: &str,
+        check_id: &str,
+        check_name: &str,
+        role: &str,
+    ) -> HttpReply {
+        if let Some(saved) = self
+            .pair_requests
+            .iter_mut()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
+        {
+            saved["checkId"] = json!(check_id);
+            saved["checkName"] = json!(check_name);
+            saved["role"] = json!(role);
+        }
+        self.approve_request(id, now)
     }
 
     pub fn approve_request(&mut self, id: &str, now: &str) -> HttpReply {
@@ -1000,10 +1202,16 @@ impl Hub {
         }
         let (punches, accepted, duplicates, voids_applied) =
             merge_counts(&self.punches, &message.punches);
-        let known_rows: std::collections::HashSet<_> =
-            self.row_starts.iter().map(|start| start.uuid.clone()).collect();
-        let known_riders: std::collections::HashSet<_> =
-            self.rider_starts.iter().map(|start| start.uuid.clone()).collect();
+        let known_rows: std::collections::HashSet<_> = self
+            .row_starts
+            .iter()
+            .map(|start| start.uuid.clone())
+            .collect();
+        let known_riders: std::collections::HashSet<_> = self
+            .rider_starts
+            .iter()
+            .map(|start| start.uuid.clone())
+            .collect();
         let new_starts = message
             .row_starts
             .iter()
@@ -1096,7 +1304,12 @@ impl Hub {
         self.row_starts
             .iter()
             .filter(|start| !start.voided)
-            .map(|start| start.corrected_at.clone().unwrap_or_else(|| start.timestamp.clone()))
+            .map(|start| {
+                start
+                    .corrected_at
+                    .clone()
+                    .unwrap_or_else(|| start.timestamp.clone())
+            })
             .min()
     }
 
@@ -1770,8 +1983,107 @@ mod tests {
     }
 
     #[test]
+    fn assign_with_a_code_stays_pending_until_the_laptop_chooses_a_role() {
+        let mut hub = Hub::new("0.6.0");
+        hub.set_pairing_code("123456", "2099-01-01T00:00:00.000Z")
+            .unwrap();
+        hub.set_discovery(json!([{
+            "eventId": "evt-1",
+            "eventName": "Event",
+            "raceId": "race-1",
+            "raceName": "Race",
+            "stations": [{ "checkId": "finish", "checkName": "Finish", "role": "finish" }]
+        }]));
+        let reply = hub.pair_request(
+            Some(json!({
+                "schemaVersion": 1,
+                "type": "pair_request",
+                "deviceId": "00000000-0000-4000-8000-0000000000d1",
+                "deviceName": "Pixel",
+                "hubUrl": "http://127.0.0.1:8788",
+                "eventId": "evt-1",
+                "eventName": "Event",
+                "raceId": "race-1",
+                "raceName": "Race",
+                "checkId": "assign",
+                "checkName": "Assign",
+                "role": "check",
+                "code": "123456"
+            })),
+            "2026-06-14T15:00:00.000Z",
+        );
+        assert_eq!(reply.status, 202, "{}", reply.body);
+        let snap = hub.snapshot(&[]);
+        assert_eq!(snap.pair_requests.len(), 1);
+        assert_eq!(snap.pair_requests[0]["status"], "pending");
+        assert_eq!(snap.pair_requests[0]["checkId"], "assign");
+        assert_eq!(snap.discovery_races[0]["stations"][0]["role"], "finish");
+        let id = reply.body["requestId"].as_str().unwrap();
+        let approved =
+            hub.approve_assigned(id, "2026-06-14T15:00:10.000Z", "finish", "Finish", "finish");
+        assert_eq!(approved.status, 200, "{}", approved.body);
+        assert_eq!(approved.body["status"], "approved");
+        assert_eq!(approved.body["pairing"]["role"], "finish");
+        assert!(hub.snapshot(&[]).pair_requests.is_empty());
+    }
+
+    #[test]
+    fn rust_snapshot_fixture_matches_the_committed_contract() {
+        let mut hub = Hub::new("0.6.0");
+        hub.set_discovery(json!([{
+            "eventId": "evt-1",
+            "eventName": "Event",
+            "raceId": "race-1",
+            "raceName": "Race",
+            "stations": [{ "checkId": "finish", "checkName": "Finish", "role": "finish" }],
+            "code": "123456",
+            "schemaVersion": 1,
+            "type": "discovery"
+        }]));
+        let reply = hub.pair_request(
+            Some(json!({
+                "schemaVersion": 1,
+                "type": "pair_request",
+                "deviceId": "phone-1",
+                "deviceName": "Pixel",
+                "hubUrl": "http://127.0.0.1:8788",
+                "eventId": "evt-1",
+                "eventName": "Event",
+                "raceId": "race-1",
+                "raceName": "Race",
+                "checkId": "assign",
+                "checkName": "Assign",
+                "role": "check"
+            })),
+            "2026-06-14T15:00:00.000Z",
+        );
+        assert_eq!(reply.status, 202);
+        let mut snap = hub.snapshot(&[]);
+        snap.pair_requests[0]["id"] =
+            serde_json::Value::String("11111111-1111-4111-8111-111111111111".to_string());
+        let keys = snap.pair_requests[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|key| key.as_str())
+            .collect::<Vec<_>>();
+        for key in ["code", "schemaVersion", "type"] {
+            assert!(!keys.contains(&key), "{key} leaked into the pair request");
+        }
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../src/sync/fixtures/rust-snapshot.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let json = serde_json::to_string_pretty(&snap).unwrap() + "\n";
+        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        if current != json {
+            std::fs::write(&path, &json).unwrap();
+            panic!("Rust snapshot fixture changed. Commit {}", path.display());
+        }
+    }
+
+    #[test]
     fn ending_the_race_is_on_the_snapshot_until_it_reopens() {
-        let mut hub = Hub::new("0.5.0");
+        let mut hub = Hub::new("0.6.0");
         hub.end_race("2026-06-14T16:00:00.000Z");
         assert_eq!(
             hub.snapshot(&[]).race_ended_at.as_deref(),

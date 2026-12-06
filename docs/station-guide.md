@@ -46,7 +46,7 @@ A debug test build says so on the setup screen and does not offer an update. Uni
 
 A late starter on Start joins the last row of their class and takes that row's start time. The phone shows the rider, the row, and that time. An unknown number flashes red and is not added.
 
-The laptop can end the race. Punches after that time stay stored and show as after end. They are not scored. Reopen race undoes the end. The director can edit a punch on the laptop with a short reason. The original punch stays voided, so a later sync from the phone does not bring it back.
+Version 0.6.0 adds a step bar on the laptop (Import, Rows, Phones, Start, End, Results), a ready board for phones, and a post-race review. A late starter whose class has no row keeps the time they were keyed in, and the director corrects it after the race. The volunteer types the 6-digit code and the laptop chooses the job. Print quick cards from the Phones step.
 
 - If the number is not on the roster, the phone says so and saves the punch anyway. Do not turn the rider around. Fix the roster on the laptop later.
 - If the same number is punched again within 60 seconds, the phone asks before it saves a second punch. 60 seconds is the default. The checker can change it on the phone. Set it to 0 to turn the question off.

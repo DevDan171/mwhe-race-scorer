@@ -14,7 +14,8 @@ use sync_cmd::{
     sync_set_station_apk, sync_forget_station, sync_set_discovery, sync_set_pairing_code,
     sync_set_admin_pin, sync_approve_pair, sync_deny_pair, sync_clear_practice,
     sync_end_race, sync_reopen_race,
-    sync_show_pairing, sync_snapshot, sync_void_punch,
+    sync_show_pairing, sync_snapshot, sync_void_punch, sync_unvoid_punch,
+    sync_clear_manual_start,
     SyncApp,
 };
 
@@ -47,6 +48,8 @@ pub fn run() {
             sync_set_clock_warn_ms,
             sync_add_punch,
             sync_void_punch,
+            sync_unvoid_punch,
+            sync_clear_manual_start,
             sync_set_manual_start,
             sync_set_row_clock,
             sync_set_station_apk,
