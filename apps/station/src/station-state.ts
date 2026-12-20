@@ -135,7 +135,10 @@ export async function persistStation(
   const parsed = stationStateSchema.parse(state);
   const json = JSON.stringify(parsed);
   const current = await storage.get(PRIMARY);
-  if (current && current !== json) await storage.set(BACKUP, current);
+  // Never overwrite a valid backup with a corrupted primary file.
+  if (current && current !== json && tryParse(current)) {
+    await storage.set(BACKUP, current);
+  }
   await storage.set(PRIMARY, json);
   const read = await storage.get(PRIMARY);
   if (read !== json) throw new Error("The punch file did not save.");
@@ -201,10 +204,37 @@ export function endLive(state: StationState): StationState {
 }
 
 /** Keep times saved while a sync was in flight. A newer local copy wins. */
-export function mergeSyncState(latest: StationState, synced: StationState): StationState {
+export function mergeSyncState(
+  latest: StationState,
+  synced: StationState,
+  syncSucceeded = true,
+): StationState {
+  // If the phone was unpaired or re-paired while this sync was in flight, discard stale results.
+  if (
+    latest.setup?.pairingSecret &&
+    synced.setup?.pairingSecret &&
+    latest.setup.pairingSecret !== synced.setup.pairingSecret
+  ) {
+    return latest;
+  }
+  if (!latest.setup && synced.setup) {
+    return latest;
+  }
   const punches = mergeLocalFirst(latest.punches, synced.punches);
   const rowStarts = mergeLocalFirst(latest.rowStarts, synced.rowStarts);
   const riderStarts = mergeLocalFirst(latest.riderStarts, synced.riderStarts);
+  if (!syncSucceeded) {
+    return {
+      ...latest,
+      punches,
+      rowStarts,
+      riderStarts,
+      setup: synced.setup?.revoked
+        ? { ...(latest.setup ?? synced.setup), revoked: true }
+        : latest.setup,
+      live: synced.setup?.revoked ? false : latest.live,
+    };
+  }
   const confirmed = new Set(
     [...synced.punches, ...synced.rowStarts, ...synced.riderStarts]
       .filter((item) => item.voided)
@@ -544,6 +574,36 @@ export function recordRiderStart(
   };
 }
 
+export function voidLatestRowStart(
+  state: StationState,
+): { state: StationState; label: string } | null {
+  if (!state.setup) return null;
+  const row = [...state.rowStarts].reverse().find((entry) => !entry.voided);
+  if (!row) return null;
+  const rowStarts = state.rowStarts.map((entry) =>
+    entry.uuid === row.uuid ? { ...entry, voided: true } : entry,
+  );
+  return {
+    state: trackVoid({ ...state, rowStarts }, row.uuid),
+    label: `Row ${row.row}`,
+  };
+}
+
+export function updateHubUrl(state: StationState, hubUrl: string): StationState {
+  if (!state.setup) return state;
+  return stationStateSchema.parse({
+    ...state,
+    setup: { ...state.setup, hubUrl },
+  });
+}
+
+export function canUnpairStation(state: StationState): boolean {
+  const activePunches = state.punches.filter((p) => !p.voided).length;
+  const activeRows = state.rowStarts.filter((r) => !r.voided).length;
+  const activeRiders = state.riderStarts.filter((r) => !r.voided).length;
+  return activePunches === 0 && activeRows === 0 && activeRiders === 0;
+}
+
 export function voidLatestStart(
   state: StationState,
 ): { state: StationState; label: string } | null {
@@ -622,12 +682,18 @@ export function applyHelloAck(state: StationState, ack: StationHelloAck): Statio
       offsetConfirmed: true,
       goLiveAllowed: allowed,
       hubVersion: ack.hubVersion,
-      adminPinHash: ack.adminPinHash ?? state.setup.adminPinHash,
+      adminPinHash:
+        ack.adminPinHash !== undefined ? ack.adminPinHash : state.setup.adminPinHash,
       startRows: mergeStartRows(state.setup.startRows, ack.startRows),
       rowGapSeconds: ack.rowGapSeconds ?? state.setup.rowGapSeconds,
-      raceStartedAt: ack.raceStartedAt ?? state.setup.raceStartedAt,
-      raceEndedAt: ack.raceEndedAt ?? state.setup.raceEndedAt,
-      timeLimitMinutes: ack.timeLimitMinutes ?? state.setup.timeLimitMinutes,
+      raceStartedAt:
+        ack.raceStartedAt !== undefined ? ack.raceStartedAt : state.setup.raceStartedAt,
+      raceEndedAt:
+        ack.raceEndedAt !== undefined ? ack.raceEndedAt : state.setup.raceEndedAt,
+      timeLimitMinutes:
+        ack.timeLimitMinutes !== undefined
+          ? ack.timeLimitMinutes
+          : state.setup.timeLimitMinutes,
     },
   });
 }
@@ -662,13 +728,24 @@ export function applySyncResult(state: StationState, result: SyncResult): Statio
       offsetConfirmed: true,
       goLiveAllowed: result.goLiveAllowed,
       hubVersion: result.hubVersion,
-      adminPinHash: result.adminPinHash ?? withRoster.setup?.adminPinHash ?? null,
+      adminPinHash:
+        result.adminPinHash !== undefined
+          ? result.adminPinHash
+          : (withRoster.setup?.adminPinHash ?? null),
       startRows: mergeStartRows(withRoster.setup?.startRows ?? [], result.startRows),
       rowGapSeconds: result.rowGapSeconds ?? withRoster.setup?.rowGapSeconds ?? 60,
-      raceStartedAt: result.raceStartedAt ?? withRoster.setup?.raceStartedAt ?? null,
-      raceEndedAt: result.raceEndedAt ?? withRoster.setup?.raceEndedAt ?? null,
+      raceStartedAt:
+        result.raceStartedAt !== undefined
+          ? result.raceStartedAt
+          : (withRoster.setup?.raceStartedAt ?? null),
+      raceEndedAt:
+        result.raceEndedAt !== undefined
+          ? result.raceEndedAt
+          : (withRoster.setup?.raceEndedAt ?? null),
       timeLimitMinutes:
-        result.timeLimitMinutes ?? withRoster.setup?.timeLimitMinutes ?? null,
+        result.timeLimitMinutes !== undefined
+          ? result.timeLimitMinutes
+          : (withRoster.setup?.timeLimitMinutes ?? null),
     },
   });
 }

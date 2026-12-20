@@ -1,734 +1,951 @@
 import {
   createChangelogEntry,
-  isUnknownRiderNumber,
-  primaryRace,
-  projectPhoneRoster,
-  punchSchema,
   DEFAULT_MIN_PASS_GAP_MS,
-  raceEndWarning,
-  rowStartSchema,
-  scoreRace,
+  punchSchema,
   SCHEMA_VERSION,
+  scoreRaceV1,
   startTimeSchema,
-  type Punch,
-  type ResultRow,
+  type V1Cell,
+  type V1RiderRow,
 } from "@mwhe/core";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { formatWhen } from "../format";
 import { messageOf } from "../message";
 import { useSync } from "../sync/use-sync";
 import { useHub } from "../use-hub";
 import { Banner, Field } from "../ui";
+import {
+  formatClockTenth,
+  formatDurationTenth,
+  isoToLocalTimeInput,
+  loadPublishedSnapshot,
+  loadReviewConfig,
+  localTimeInputToIso,
+  savePublishedSnapshot,
+  saveReviewConfig,
+  type RaceReviewConfig,
+} from "../v1-results-store";
+
+interface EditingCell {
+  riderNumber: number;
+  riderName: string;
+  checkId: string;
+  checkLabel: string;
+  punchUuid: string | null;
+  timeText: string;
+}
+
+interface EditingStart {
+  riderNumber: number;
+  riderName: string;
+  timeText: string;
+  hasManual: boolean;
+}
 
 export function Scoring() {
   const hub = useHub();
   const sync = useSync();
-  const [error, setError] = useState<string | null>(null);
-  const [number, setNumber] = useState("");
-  const [checkId, setCheckId] = useState("");
-  const [when, setWhen] = useState(() => toLocalInput(new Date()));
-  const [startNumber, setStartNumber] = useState("");
-  const [startWhen, setStartWhen] = useState(() => toLocalInput(new Date()));
-  const [rowNumber, setRowNumber] = useState("");
-  const [rowWhen, setRowWhen] = useState(() => toLocalInput(new Date()));
-  const [endAsk, setEndAsk] = useState(false);
-  const [editId, setEditId] = useState<string | null>(null);
-  const [editNumber, setEditNumber] = useState("");
-  const [editCheck, setEditCheck] = useState("");
-  const [editWhen, setEditWhen] = useState("");
-  const [editReason, setEditReason] = useState("");
-  const [punchQuery, setPunchQuery] = useState("");
-  const [punchPage, setPunchPage] = useState(0);
-
   const state = hub.state;
-  const punches = useMemo(() => {
-    const eventId = state?.race.event.id;
-    return (sync.view?.punches ?? []).filter(
-      (punch) => !eventId || !punch.eventId || punch.eventId === eventId,
-    );
-  }, [sync.view, state]);
+  const races = state?.race.races ?? [];
+  const eventId = state?.race.event.id ?? "";
+
+  const [raceId, setRaceId] = useState(races[0]?.id ?? "");
+  const selectedRace = races.find((r) => r.id === raceId) ?? races[0] ?? null;
+  const activeRaceId = selectedRace?.id ?? "";
+
+  const [reviewConfig, setReviewConfig] = useState<RaceReviewConfig>({
+    raceEndTimeOverride: null,
+    includedUnknownNumbers: [],
+    excludedRiderNumbers: [],
+  });
+  const [endTimeInput, setEndTimeInput] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Table filters
+  const [nameFilter, setNameFilter] = useState("");
+  const [numberFilter, setNumberFilter] = useState("");
+  const [classFilter, setClassFilter] = useState("");
+  const [attentionOnly, setAttentionOnly] = useState(false);
+
+  // Add manual punch bar
+  const [addNumber, setAddNumber] = useState("");
+  const [addCheckId, setAddCheckId] = useState("");
+  const [addTime, setAddTime] = useState("");
+
+  // Edit modals
+  const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
+  const [editingStart, setEditingStart] = useState<EditingStart | null>(null);
+
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Load saved review config when event/race changes
+  useEffect(() => {
+    if (!eventId || !activeRaceId) return;
+    const loaded = loadReviewConfig(eventId, activeRaceId);
+    setReviewConfig(loaded);
+  }, [eventId, activeRaceId]);
+
+  // 1-second live clock ticker for timed-race remaining countdown
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const eventPunches = useMemo(
+    () =>
+      (sync.view?.punches ?? []).filter(
+        (punch) => !eventId || !punch.eventId || punch.eventId === eventId,
+      ),
+    [eventId, sync.view?.punches],
+  );
+
+  const eventRowStarts = useMemo(
+    () =>
+      (sync.view?.rowStarts ?? []).filter(
+        (tap) => !eventId || !tap.eventId || tap.eventId === eventId,
+      ),
+    [eventId, sync.view?.rowStarts],
+  );
 
   const scored = useMemo(() => {
-    if (!state) return null;
-    return scoreRace({
-      schemaVersion: SCHEMA_VERSION,
-      race: state.race,
-      punches,
-      startTimes: sync.view?.manualStarts ?? [],
-      rowStarts: sync.view?.rowStarts ?? [],
-      riderStarts: sync.view?.riderStarts ?? [],
+    if (!state || !selectedRace) return null;
+    return scoreRaceV1({
+      racePackage: state.race,
+      raceId: selectedRace.id,
+      punches: eventPunches,
+      rowStarts: eventRowStarts,
+      manualStarts: sync.view?.manualStarts ?? [],
+      raceEndTimeOverride: reviewConfig.raceEndTimeOverride,
+      includedUnknownNumbers: reviewConfig.includedUnknownNumbers,
+      excludedRiderNumbers: reviewConfig.excludedRiderNumbers,
       minPassGapMs: sync.view?.settings.minPassGapMs ?? DEFAULT_MIN_PASS_GAP_MS,
-      penalties: [],
-      disqualifications: [],
-      resultsVersion: 1,
-      resultsStatus: sync.view?.raceEndedAt ? "official" : "provisional",
-      publishedAt: state.downloadedAt,
-      raceEndedAt: sync.view?.raceEndedAt,
     });
-  }, [state, punches, sync.view]);
+  }, [
+    state,
+    selectedRace,
+    eventPunches,
+    eventRowStarts,
+    sync.view?.manualStarts,
+    sync.view?.settings.minPassGapMs,
+    reviewConfig,
+  ]);
 
-  if (!state || !scored) {
+  useEffect(() => {
+    if (scored?.effectiveRaceEndTimeIso) {
+      setEndTimeInput(isoToLocalTimeInput(scored.effectiveRaceEndTimeIso));
+    } else {
+      setEndTimeInput("");
+    }
+  }, [scored?.effectiveRaceEndTimeIso]);
+
+  useEffect(() => {
+    if (selectedRace && !addCheckId && selectedRace.checks.length > 0) {
+      setAddCheckId(selectedRace.checks[0]!.id);
+    }
+  }, [selectedRace, addCheckId]);
+
+  if (!state || !selectedRace || !scored) {
     return (
       <div className="stack">
-        <h1>Scoring</h1>
-        <Banner tone="info">Import an event before scoring.</Banner>
+        <h1>Punch review</h1>
+        <Banner tone="info">Import an event before reviewing punches.</Banner>
       </div>
     );
   }
 
-  const race = primaryRace(state.race.races);
-  const endedAt = sync.view?.raceEndedAt ?? null;
-  const firstStart = [...(sync.view?.rowStarts ?? [])]
-    .filter((start) => !start.voided)
-    .sort((a, b) =>
-      (a.correctedAt ?? a.timestamp).localeCompare(b.correctedAt ?? b.timestamp),
-    )[0];
-  const raceStartedAt = firstStart
-    ? (firstStart.correctedAt ?? firstStart.timestamp)
-    : null;
-  const roster = projectPhoneRoster(state.race, state.rosterVersion);
+  const published = loadPublishedSnapshot(eventId, selectedRace.id);
+  const orderedChecks = [...selectedRace.checks].sort((a, b) => a.order - b.order);
+  const availableClasses = Array.from(
+    new Set(
+      scored.reviewRows
+        .map((r) => r.class)
+        .filter((c): c is NonNullable<typeof c> => Boolean(c)),
+    ),
+  );
 
-  async function savePaper() {
+  function updateConfig(next: RaceReviewConfig) {
+    setReviewConfig(next);
+    saveReviewConfig(eventId, selectedRace!.id, next);
+  }
+
+  function toggleInclude(row: V1RiderRow) {
+    const num = row.riderNumber;
+    if (row.unregisteredForRace) {
+      const has = reviewConfig.includedUnknownNumbers.includes(num);
+      updateConfig({
+        ...reviewConfig,
+        includedUnknownNumbers: has
+          ? reviewConfig.includedUnknownNumbers.filter((n) => n !== num)
+          : [...reviewConfig.includedUnknownNumbers, num],
+        excludedRiderNumbers: reviewConfig.excludedRiderNumbers.filter((n) => n !== num),
+      });
+    } else {
+      const excluded = reviewConfig.excludedRiderNumbers.includes(num);
+      updateConfig({
+        ...reviewConfig,
+        excludedRiderNumbers: excluded
+          ? reviewConfig.excludedRiderNumbers.filter((n) => n !== num)
+          : [...reviewConfig.excludedRiderNumbers, num],
+      });
+    }
+  }
+
+  async function applyEndTimeOverride() {
     setError(null);
-    const riderNumber = Number(number);
+    const iso = localTimeInputToIso(
+      endTimeInput,
+      scored!.row1StartIso ?? state!.race.event.date,
+    );
+    if (!iso) {
+      setError("Enter a valid Race End Time as HH:MM:SS (or HH:MM:SS.t).");
+      return;
+    }
+    updateConfig({ ...reviewConfig, raceEndTimeOverride: iso });
+    setNotice(`Race End Time updated to ${formatClockTenth(iso)}.`);
+  }
+
+  function resetEndTimeOverride() {
+    updateConfig({ ...reviewConfig, raceEndTimeOverride: null });
+    setNotice("Race End Time reset to default (Row 1 start + duration).");
+  }
+
+  async function logChangelog(
+    why: string,
+    entityId: string,
+    action: "add" | "change" | "delete",
+    before: unknown,
+    after: unknown,
+  ) {
+    if (!hub.operatorName) return;
+    await hub.change(why, (current, audit) => ({
+      ...current,
+      changelog: [
+        ...current.changelog,
+        createChangelogEntry({
+          id: audit.entryId,
+          who: audit.who,
+          when: audit.when,
+          why,
+          entity: { type: "registration", id: entityId },
+          action,
+          before,
+          after,
+        }),
+      ],
+    }));
+  }
+
+  async function handleAddPunch() {
+    setError(null);
+    const riderNumber = Number(addNumber.trim());
     if (!Number.isInteger(riderNumber) || riderNumber < 1) {
-      setError("Enter the rider number from the paper.");
+      setError("Enter a valid rider number.");
       return;
     }
-    const check = race.checks.find(
-      (entry) => entry.id === (checkId || race.checks[0]?.id),
+    if (!addCheckId) {
+      setError("Select a checkpoint or Finish.");
+      return;
+    }
+    const iso = localTimeInputToIso(
+      addTime,
+      scored!.row1StartIso ?? state!.race.event.date,
     );
-    if (!check) {
-      setError("Pick a check.");
+    if (!iso) {
+      setError("Enter a valid time as HH:MM:SS (or HH:MM:SS.t).");
       return;
     }
-    const timestamp = fromLocalInput(when);
-    const unknown = isUnknownRiderNumber(
-      roster.riders.map((rider) => rider.number),
-      riderNumber,
-    );
-    const punch = punchSchema.parse({
-      schemaVersion: SCHEMA_VERSION,
-      uuid: crypto.randomUUID(),
-      eventId: state!.race.event.id,
-      raceId: race.id,
-      checkId: check.id,
-      deviceId: "paper",
-      riderNumber,
-      timestamp,
-      createdAt: new Date().toISOString(),
-      voided: false,
-      ...(unknown ? { unknownNumber: true } : {}),
-    });
-    const why = window.prompt("Short reason for this time")?.trim() ?? "";
-    if (why.length < 3) {
-      setError("Enter a short reason.");
-      return;
-    }
+    setBusy(true);
     try {
+      const known = state!.race.registrations.some((r) => r.riderNumber === riderNumber);
+      const punch = punchSchema.parse({
+        schemaVersion: SCHEMA_VERSION,
+        uuid: crypto.randomUUID(),
+        eventId,
+        raceId: selectedRace!.id,
+        checkId: addCheckId,
+        deviceId: "laptop-manual",
+        riderNumber,
+        timestamp: iso,
+        correctedAt: iso,
+        createdAt: new Date().toISOString(),
+        clockOffsetMs: 0,
+        unknownNumber: !known,
+        voided: false,
+      });
       await sync.addPaperPunch(punch);
-      await hub.change(why, (current, audit) => ({
-        ...current,
-        changelog: [
-          ...current.changelog,
-          createChangelogEntry({
-            id: audit.entryId,
-            who: audit.who,
-            when: audit.when,
-            why: audit.why,
-            entity: { type: "punch", id: punch.uuid },
-            action: "add",
-            before: null,
-            after: {
-              riderNumber: punch.riderNumber,
-              checkId: punch.checkId,
-              timestamp: punch.timestamp,
-            },
-          }),
-        ],
-      }));
-      setNumber("");
+      await logChangelog(
+        `Manual punch added for #${riderNumber}`,
+        String(riderNumber),
+        "add",
+        null,
+        { checkId: addCheckId, timestamp: iso },
+      );
+      setAddNumber("");
+      setAddTime("");
+      setNotice(`Added punch for #${riderNumber} at ${formatClockTenth(iso)}.`);
     } catch (caught) {
       setError(messageOf(caught));
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function saveHandStart() {
-    const riderNumber = Number(startNumber);
-    const startedAt = fromLocalInput(startWhen);
-    const previous = (sync.view?.manualStarts ?? []).find(
-      (entry) => entry.riderNumber === riderNumber,
+  async function handleSaveEditedCell() {
+    if (!editingCell) return;
+    setError(null);
+    const iso = localTimeInputToIso(
+      editingCell.timeText,
+      scored!.row1StartIso ?? state!.race.event.date,
     );
-    const start = startTimeSchema.parse({
-      schemaVersion: SCHEMA_VERSION,
-      riderNumber,
-      startedAt,
-    });
-    await sync.setManualStart(start);
-    await hub.change("Rider start edited", (current, audit) => ({
-      ...current,
-      changelog: [
-        ...current.changelog,
-        createChangelogEntry({
-          id: audit.entryId,
-          who: audit.who,
-          when: audit.when,
-          why: audit.why,
-          entity: { type: "start_time", id: String(riderNumber) },
-          action: previous ? "change" : "add",
-          before: previous ? { startedAt: previous.startedAt } : null,
-          after: { riderNumber, startedAt },
-        }),
-      ],
-    }));
+    if (!iso) {
+      setError("Enter a valid time as HH:MM:SS (or HH:MM:SS.t).");
+      return;
+    }
+    setBusy(true);
+    try {
+      if (editingCell.punchUuid) {
+        await sync.voidPunch(editingCell.punchUuid);
+      }
+      const known = state!.race.registrations.some(
+        (r) => r.riderNumber === editingCell.riderNumber,
+      );
+      const punch = punchSchema.parse({
+        schemaVersion: SCHEMA_VERSION,
+        uuid: crypto.randomUUID(),
+        eventId,
+        raceId: selectedRace!.id,
+        checkId: editingCell.checkId,
+        deviceId: "laptop-edit",
+        riderNumber: editingCell.riderNumber,
+        timestamp: iso,
+        correctedAt: iso,
+        createdAt: new Date().toISOString(),
+        clockOffsetMs: 0,
+        unknownNumber: !known,
+        voided: false,
+      });
+      await sync.addPaperPunch(punch);
+      await logChangelog(
+        `Punch time updated for #${editingCell.riderNumber} at ${editingCell.checkLabel}`,
+        String(editingCell.riderNumber),
+        editingCell.punchUuid ? "change" : "add",
+        editingCell.punchUuid ? { uuid: editingCell.punchUuid } : null,
+        { checkId: editingCell.checkId, timestamp: iso },
+      );
+      setNotice(
+        `Saved ${editingCell.checkLabel} for #${editingCell.riderNumber} (${formatClockTenth(iso)}).`,
+      );
+      setEditingCell(null);
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function saveRowClock() {
-    const row = Number(rowNumber);
-    const timestamp = fromLocalInput(rowWhen);
-    const previous = (sync.view?.rowStarts ?? []).find(
-      (entry) => entry.row === row && entry.source === "laptop" && !entry.voided,
-    );
-    const start = rowStartSchema.parse({
-      schemaVersion: SCHEMA_VERSION,
-      uuid: crypto.randomUUID(),
-      eventId: state!.race.event.id,
-      raceId: race.id,
-      row,
-      timestamp,
-      createdAt: new Date().toISOString(),
-      voided: false,
-      deviceId: "laptop",
-      source: "laptop",
-    });
-    await sync.setRowClock(start);
-    await hub.change("Row start edited", (current, audit) => ({
-      ...current,
-      changelog: [
-        ...current.changelog,
-        createChangelogEntry({
-          id: audit.entryId,
-          who: audit.who,
-          when: audit.when,
-          why: audit.why,
-          entity: { type: "race", id: race.id },
-          action: previous ? "change" : "add",
-          before: previous ? { row, timestamp: previous.timestamp } : null,
-          after: { row, timestamp },
-        }),
-      ],
-    }));
+  async function handleDeletePunch(uuid: string, riderNumber: number, label: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await sync.voidPunch(uuid);
+      await logChangelog(
+        `Deleted punch for #${riderNumber} at ${label}`,
+        String(riderNumber),
+        "delete",
+        { uuid },
+        null,
+      );
+      setEditingCell(null);
+      setNotice(`Removed punch for #${riderNumber} at ${label}.`);
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusy(false);
+    }
   }
+
+  async function handleSaveStartEdit() {
+    if (!editingStart) return;
+    setError(null);
+    const iso = localTimeInputToIso(
+      editingStart.timeText,
+      scored!.row1StartIso ?? state!.race.event.date,
+    );
+    if (!iso) {
+      setError("Enter a valid start time as HH:MM:SS (or HH:MM:SS.t).");
+      return;
+    }
+    setBusy(true);
+    try {
+      await sync.setManualStart(
+        startTimeSchema.parse({
+          schemaVersion: SCHEMA_VERSION,
+          riderNumber: editingStart.riderNumber,
+          startedAt: iso,
+        }),
+      );
+      await logChangelog(
+        `Edited start time for #${editingStart.riderNumber}`,
+        String(editingStart.riderNumber),
+        "change",
+        null,
+        { startedAt: iso },
+      );
+      setNotice(`Updated start time for #${editingStart.riderNumber}.`);
+      setEditingStart(null);
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearManualStart(riderNumber: number) {
+    setBusy(true);
+    setError(null);
+    try {
+      await sync.clearManualStart(riderNumber);
+      setEditingStart(null);
+      setNotice(`Reset #${riderNumber} to their row start clock.`);
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handlePublishResults() {
+    const prev = loadPublishedSnapshot(eventId, selectedRace!.id);
+    const snapshot = {
+      eventId,
+      eventName: state!.race.event.name,
+      eventDate: state!.race.event.date,
+      raceId: selectedRace!.id,
+      raceName: selectedRace!.name,
+      version: (prev?.version ?? 0) + 1,
+      publishedAt: new Date().toISOString(),
+      result: scored!,
+    };
+    savePublishedSnapshot(snapshot);
+    setNotice(`Published Results v${snapshot.version} for ${selectedRace!.name}.`);
+    hub.setScreen("results");
+  }
+
+  // Filter rows across all requested fields
+  const filteredRows = scored.reviewRows.filter((row) => {
+    if (
+      nameFilter.trim() &&
+      !row.name.toLowerCase().includes(nameFilter.trim().toLowerCase())
+    ) {
+      return false;
+    }
+    if (numberFilter.trim() && !String(row.riderNumber).includes(numberFilter.trim())) {
+      return false;
+    }
+    if (classFilter && row.class !== classFilter) {
+      return false;
+    }
+    if (
+      attentionOnly &&
+      !row.unregisteredForRace &&
+      !row.hasMissedCheck &&
+      !row.hasAfterEndPunch
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  // Live timed-race remaining countdown
+  const endMs = scored.effectiveRaceEndTimeIso
+    ? Date.parse(scored.effectiveRaceEndTimeIso)
+    : null;
+  const remainingSec = endMs !== null ? Math.floor((endMs - nowMs) / 1000) : null;
 
   return (
     <div className="stack">
       <header className="page-head">
         <div>
-          <h1>
-            {endedAt ? "Results · FINAL" : "Scoring"} · {state.race.event.name}
-          </h1>
+          <h1>Punch review · {selectedRace.name}</h1>
           <p className="lede">
-            {endedAt
-              ? `Ended ${formatWhen(endedAt)}. Punches after that stay in the list as after end and are not scored.`
-              : "Phones and paper backups land in the same list. A voided punch does not score. Results are not sent to the site from this screen."}
-          </p>
-          <p className="race-clock">
-            {endedAt
-              ? `Race ended ${formatWhen(endedAt)}`
-              : raceStartedAt
-                ? `Race ${formatClockDuration(Date.now() - Date.parse(raceStartedAt))}${
-                    race.length.mode === "time"
-                      ? ` · left ${formatClockDuration(
-                          Math.max(
-                            0,
-                            race.length.minutes * 60_000 -
-                              (Date.now() - Date.parse(raceStartedAt)),
-                          ),
-                        )}`
-                      : ""
-                  }`
-                : "Not started"}
+            Review, filter, and edit synced times per race. Click any cell to edit or add
+            a time, then click Publish Results.
           </p>
         </div>
-        <div className="row">
-          {endedAt ? (
-            <button type="button" className="btn" onClick={() => void sync.reopenRace()}>
-              Reopen race
-            </button>
-          ) : endAsk ? (
-            <>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => {
-                  setEndAsk(false);
-                  void sync.endRace(new Date().toISOString());
-                }}
-              >
-                Confirm end
-              </button>
-              <button type="button" className="btn" onClick={() => setEndAsk(false)}>
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button type="button" className="btn" onClick={() => setEndAsk(true)}>
-              End race
-            </button>
-          )}
+        <div className="row" style={{ gap: 8, alignItems: "center" }}>
+          <label className="row" style={{ gap: 6, alignItems: "center" }}>
+            <span className="hint">Race:</span>
+            <select
+              value={selectedRace.id}
+              onChange={(event) => setRaceId(event.target.value)}
+            >
+              {races.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn primary" onClick={handlePublishResults}>
+            {published
+              ? `Re-publish Results (v${published.version + 1})`
+              : "Publish Results"}
+          </button>
         </div>
       </header>
+
       {error ? <Banner tone="error">{error}</Banner> : null}
-      {raceEndWarning(race.length) ? (
-        <Banner tone="error">{raceEndWarning(race.length)}</Banner>
-      ) : null}
-      {scored.warnings.length > 0 ? (
-        <Banner tone="info">
-          {scored.warnings.length} scoring notes. Unknown numbers stay in the list.
-        </Banner>
-      ) : null}
+      {notice ? <Banner tone="info">{notice}</Banner> : null}
 
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>OVERALL</th>
-              <th>NUMBER</th>
-              <th>NAME</th>
-              <th>CLASS</th>
-              <th>CLASS PLACE</th>
-              <th>CHECKS</th>
-              <th>TIME</th>
-              <th>LAPS</th>
-              <th>STATUS</th>
-            </tr>
-          </thead>
-          <tbody>
-            {scored.payload.rows.map((row) => (
-              <tr key={row.number}>
-                <td>{row.positionOverall ?? "—"}</td>
-                <td>#{row.number}</td>
-                <td>{row.name}</td>
-                <td>{row.class ?? "—"}</td>
-                <td>{row.positionInClass ?? "—"}</td>
-                <td>{row.checks}</td>
-                <td>{formatSeconds(row.totalTimeSeconds)}</td>
-                <td>{lapSummary(row)}</td>
-                <td>{row.unknown ? "Unknown number" : row.status}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <section className="card" style={{ padding: 16 }}>
-        <h2>Starts</h2>
-        <p className="lede">
-          A late starter takes the last row of their class, at that row's start time. A
-          hand-edited start still beats the row. Edits are logged with your name.
-        </p>
-        <ul>
-          {(sync.view?.rowStarts ?? [])
-            .filter((entry) => !entry.voided)
-            .map((entry) => (
-              <li key={entry.uuid}>
-                Row {entry.row} at {formatWhen(entry.timestamp)}
-                {entry.source === "laptop" ? " (hand edit)" : ""}
-              </li>
-            ))}
-          {(sync.view?.riderStarts ?? [])
-            .filter((entry) => !entry.voided)
-            .map((entry) => (
-              <li key={entry.uuid}>
-                #{entry.riderNumber} individual start {formatWhen(entry.timestamp)}
-              </li>
-            ))}
-        </ul>
-        <div className="row">
-          <Field label="Rider number">
-            <input
-              value={startNumber}
-              onChange={(event) => setStartNumber(event.target.value)}
-              inputMode="numeric"
-            />
-          </Field>
-          <Field label="Hand-edited start">
-            <input
-              type="datetime-local"
-              value={startWhen}
-              onChange={(event) => setStartWhen(event.target.value)}
-            />
-          </Field>
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              void saveHandStart().catch((caught) => setError(messageOf(caught)))
-            }
+      {/* Timed Race Clock + Editable Global Race End Time */}
+      {selectedRace.length.mode === "time" ? (
+        <section className="card" style={{ padding: 14 }}>
+          <div
+            className="row"
+            style={{
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 12,
+            }}
           >
-            Save rider start
-          </button>
-          <Field label="Row">
-            <input
-              value={rowNumber}
-              onChange={(event) => setRowNumber(event.target.value)}
-              inputMode="numeric"
-            />
-          </Field>
-          <Field label="Row go">
-            <input
-              type="datetime-local"
-              value={rowWhen}
-              onChange={(event) => setRowWhen(event.target.value)}
-            />
-          </Field>
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              void saveRowClock().catch((caught) => setError(messageOf(caught)))
-            }
-          >
-            Save row start
-          </button>
-        </div>
-      </section>
-
-      <section className="card" style={{ padding: 16 }}>
-        <h2>Paper backup</h2>
-        <p className="lede">
-          Enter a time written on paper. It scores with the phone punches.
-        </p>
-        <div className="row">
-          <Field label="Number">
-            <input
-              value={number}
-              onChange={(event) => setNumber(event.target.value)}
-              inputMode="numeric"
-            />
-          </Field>
-          <Field label="Check">
-            <select
-              value={checkId || race.checks[0]?.id || ""}
-              onChange={(event) => setCheckId(event.target.value)}
+            <div>
+              <strong>Timed Event ({selectedRace.length.minutes} min)</strong>
+              <div className="hint">
+                Row 1 start: <strong>{formatClockTenth(scored.row1StartIso)}</strong> ·
+                Cutoff:{" "}
+                <strong>{formatClockTenth(scored.effectiveRaceEndTimeIso)}</strong>
+                {reviewConfig.raceEndTimeOverride ? " (RD override)" : " (default)"}
+              </div>
+            </div>
+            <div
+              style={{
+                fontSize: 22,
+                fontWeight: 900,
+                fontFamily: "ui-monospace, Consolas, monospace",
+              }}
             >
-              {race.checks.map((check) => (
+              {remainingSec === null
+                ? "Waiting for Start phone sync"
+                : remainingSec > 0
+                  ? `Time remaining: ${formatDurationTenth(remainingSec)}`
+                  : "RACE TIME ELAPSED"}
+            </div>
+            <div className="row" style={{ gap: 6, alignItems: "center" }}>
+              <input
+                style={{ width: 130 }}
+                value={endTimeInput}
+                onChange={(event) => setEndTimeInput(event.target.value)}
+                placeholder="HH:MM:SS.t"
+                aria-label="Race end time"
+              />
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => void applyEndTimeOverride()}
+              >
+                Set End Time
+              </button>
+              {reviewConfig.raceEndTimeOverride ? (
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={resetEndTimeOverride}
+                >
+                  Reset
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Add Manual Punch Bar (CRUD + Unsynced Phone Fallback) */}
+      <section className="card" style={{ padding: 14 }}>
+        <div className="row" style={{ gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+          <Field label="Add punch — Rider #">
+            <input
+              style={{ width: 110 }}
+              value={addNumber}
+              onChange={(event) => setAddNumber(event.target.value.replace(/\D/g, ""))}
+              placeholder="e.g. 104"
+            />
+          </Field>
+          <Field label="Checkpoint / Finish">
+            <select
+              value={addCheckId}
+              onChange={(event) => setAddCheckId(event.target.value)}
+            >
+              {orderedChecks.map((check, idx) => (
                 <option key={check.id} value={check.id}>
-                  {check.name}
+                  {idx === orderedChecks.length - 1 ? "Finish" : check.name}
                 </option>
               ))}
             </select>
           </Field>
-          <Field label="Time on the sheet">
+          <Field label="Clock Time (HH:MM:SS.t)">
             <input
-              type="datetime-local"
-              step={1}
-              value={when}
-              onChange={(event) => setWhen(event.target.value)}
+              style={{ width: 140 }}
+              value={addTime}
+              onChange={(event) => setAddTime(event.target.value)}
+              placeholder="10:42:15.3"
             />
           </Field>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy}
+            onClick={() => void handleAddPunch()}
+          >
+            Add Punch
+          </button>
+          {published ? (
+            <span className="hint" style={{ marginLeft: "auto" }}>
+              Last published v{published.version} at {formatWhen(published.publishedAt)}
+            </span>
+          ) : null}
         </div>
-        <button type="button" className="btn primary" onClick={() => void savePaper()}>
-          Save paper punch
-        </button>
       </section>
 
-      <section className="card" style={{ padding: 16 }}>
-        <h2>Times</h2>
-        <Field label="Find rider #">
+      {/* Filter Bar */}
+      <section className="card" style={{ padding: 14 }}>
+        <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input
-            value={punchQuery}
-            onChange={(event) => {
-              setPunchQuery(event.target.value);
-              setPunchPage(0);
-            }}
+            placeholder="Filter rider name…"
+            value={nameFilter}
+            onChange={(event) => setNameFilter(event.target.value)}
           />
-        </Field>
-        <button
-          type="button"
-          className="btn small"
-          onClick={() => setPunchPage((value) => Math.max(0, value - 1))}
+          <input
+            style={{ width: 120 }}
+            placeholder="Filter #…"
+            value={numberFilter}
+            onChange={(event) => setNumberFilter(event.target.value)}
+          />
+          <select
+            value={classFilter}
+            onChange={(event) => setClassFilter(event.target.value)}
+          >
+            <option value="">All classes</option>
+            {availableClasses.map((cls) => (
+              <option key={cls} value={cls}>
+                {cls}
+              </option>
+            ))}
+          </select>
+          <label className="row" style={{ gap: 6, alignItems: "center" }}>
+            <input
+              type="checkbox"
+              checked={attentionOnly}
+              onChange={(event) => setAttentionOnly(event.target.checked)}
+            />
+            <span>Needs attention only (Red / N/A / After End)</span>
+          </label>
+          <span className="hint" style={{ marginLeft: "auto" }}>
+            Showing {filteredRows.length} of {scored.reviewRows.length} riders
+          </span>
+        </div>
+      </section>
+
+      {/* Inline Edit Punch Dialog */}
+      {editingCell ? (
+        <section
+          className="card"
+          style={{ padding: 14, borderColor: "#111", borderWidth: 2 }}
         >
-          Previous
-        </button>
-        <button
-          type="button"
-          className="btn small"
-          onClick={() => setPunchPage((value) => value + 1)}
+          <div
+            className="row"
+            style={{
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            <div>
+              <strong>
+                Edit #{editingCell.riderNumber} {editingCell.riderName} ·{" "}
+                {editingCell.checkLabel}
+              </strong>
+            </div>
+            <div className="row" style={{ gap: 8, alignItems: "center" }}>
+              <input
+                style={{ width: 140 }}
+                value={editingCell.timeText}
+                onChange={(event) =>
+                  setEditingCell({ ...editingCell, timeText: event.target.value })
+                }
+                placeholder="HH:MM:SS.t"
+              />
+              <button
+                type="button"
+                className="btn primary small"
+                disabled={busy}
+                onClick={() => void handleSaveEditedCell()}
+              >
+                Save Time
+              </button>
+              {editingCell.punchUuid ? (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={busy}
+                  onClick={() =>
+                    void handleDeletePunch(
+                      editingCell.punchUuid!,
+                      editingCell.riderNumber,
+                      editingCell.checkLabel,
+                    )
+                  }
+                >
+                  Delete Punch
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setEditingCell(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Inline Edit Start Time Dialog */}
+      {editingStart ? (
+        <section
+          className="card"
+          style={{ padding: 14, borderColor: "#111", borderWidth: 2 }}
         >
-          Next
-        </button>
+          <div
+            className="row"
+            style={{
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            <strong>
+              Edit Start Time — #{editingStart.riderNumber} {editingStart.riderName}
+            </strong>
+            <div className="row" style={{ gap: 8, alignItems: "center" }}>
+              <input
+                style={{ width: 140 }}
+                value={editingStart.timeText}
+                onChange={(event) =>
+                  setEditingStart({ ...editingStart, timeText: event.target.value })
+                }
+                placeholder="HH:MM:SS.t"
+              />
+              <button
+                type="button"
+                className="btn primary small"
+                disabled={busy}
+                onClick={() => void handleSaveStartEdit()}
+              >
+                Save Start
+              </button>
+              {editingStart.hasManual ? (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={busy}
+                  onClick={() => void handleClearManualStart(editingStart.riderNumber)}
+                >
+                  Reset to Row Clock
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setEditingStart(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Main CRUD Rider-by-Checkpoint Table */}
+      <section className="card" style={{ padding: 0 }}>
         <div className="table-wrap">
-          <table>
+          <table className="table review-table">
             <thead>
               <tr>
-                <th>NUMBER</th>
-                <th>CHECK</th>
-                <th>TIME</th>
-                <th>SOURCE</th>
-                <th />
+                <th>Rider #</th>
+                <th>Rider Name</th>
+                <th>Class</th>
+                <th>Start Time</th>
+                {scored.columns.map((col) => (
+                  <th key={col.key}>{col.label}</th>
+                ))}
+                <th>Extra / Cutoff</th>
+                <th>Output</th>
               </tr>
             </thead>
             <tbody>
-              {[...punches]
-                .reverse()
-                .filter((punch) =>
-                  punchQuery.trim()
-                    ? String(punch.riderNumber) === punchQuery.trim()
-                    : true,
-                )
-                .slice(punchPage * 20, punchPage * 20 + 20)
-                .map((punch) => (
-                  <tr key={punch.uuid}>
-                    <td>
-                      #{punch.riderNumber}
-                      {punch.unknownNumber ? " unknown" : ""}
-                      {punch.voided ? " voided" : ""}
-                    </td>
-                    <td>{checkName(state.race, punch.checkId)}</td>
-                    <td>
-                      {formatWhen(punch.correctedAt ?? punch.timestamp)}
-                      {endedAt &&
-                      Date.parse(punch.correctedAt ?? punch.timestamp) >
-                        Date.parse(endedAt)
-                        ? " after end"
-                        : ""}
-                    </td>
-                    <td>
-                      {punch.deviceId === "paper" ? "Paper" : punch.deviceId.slice(0, 8)}
-                    </td>
-                    <td>
-                      {punch.voided ? null : (
-                        <>
+              {filteredRows.map((row) => (
+                <tr
+                  key={row.riderNumber}
+                  className={
+                    row.unregisteredForRace
+                      ? "review-row-unregistered"
+                      : !row.included
+                        ? "review-row-excluded"
+                        : ""
+                  }
+                >
+                  <td>
+                    <strong>#{row.riderNumber}</strong>
+                  </td>
+                  <td>
+                    {row.name}
+                    {row.unregisteredForRace ? (
+                      <span className="badge-unregistered">NOT IN RACE</span>
+                    ) : null}
+                  </td>
+                  <td>{row.class ?? "—"}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="cell-btn"
+                      onClick={() =>
+                        setEditingStart({
+                          riderNumber: row.riderNumber,
+                          riderName: row.name,
+                          timeText: isoToLocalTimeInput(row.startTimeIso),
+                          hasManual: row.startSource === "manual",
+                        })
+                      }
+                    >
+                      {formatClockTenth(row.startTimeIso)}
+                      {row.startSource === "manual" ? " *" : ""}
+                    </button>
+                  </td>
+                  {scored.columns.map((col) => {
+                    const cell: V1Cell | undefined = row.cells[col.key];
+                    if (cell?.missed) {
+                      return (
+                        <td key={col.key} className="cell-missed">
                           <button
                             type="button"
-                            className="btn small"
-                            onClick={() => {
-                              setEditId(punch.uuid);
-                              setEditNumber(String(punch.riderNumber));
-                              setEditCheck(punch.checkId);
-                              setEditWhen(
-                                toLocalInput(
-                                  new Date(punch.correctedAt ?? punch.timestamp),
-                                ),
-                              );
-                              setEditReason("");
-                            }}
+                            className="cell-btn"
+                            title="Missed check — click to add manual time"
+                            onClick={() =>
+                              setEditingCell({
+                                riderNumber: row.riderNumber,
+                                riderName: row.name,
+                                checkId: col.checkId,
+                                checkLabel: col.label,
+                                punchUuid: null,
+                                timeText: "",
+                              })
+                            }
                           >
-                            Edit
+                            N/A
                           </button>
+                        </td>
+                      );
+                    }
+                    if (cell && cell.counts) {
+                      return (
+                        <td key={col.key}>
                           <button
                             type="button"
-                            className="btn small"
-                            onClick={() => void voidOne(punch)}
+                            className="cell-btn"
+                            title={`Segment: ${formatDurationTenth(cell.segmentSeconds)} — click to edit/delete`}
+                            onClick={() =>
+                              setEditingCell({
+                                riderNumber: row.riderNumber,
+                                riderName: row.name,
+                                checkId: col.checkId,
+                                checkLabel: col.label,
+                                punchUuid: cell.punchUuid,
+                                timeText: isoToLocalTimeInput(cell.timestampIso),
+                              })
+                            }
                           >
-                            Remove
+                            {formatClockTenth(cell.timestampIso)}
                           </button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                        </td>
+                      );
+                    }
+                    return (
+                      <td key={col.key}>
+                        <button
+                          type="button"
+                          className="cell-btn muted"
+                          onClick={() =>
+                            setEditingCell({
+                              riderNumber: row.riderNumber,
+                              riderName: row.name,
+                              checkId: col.checkId,
+                              checkLabel: col.label,
+                              punchUuid: null,
+                              timeText: "",
+                            })
+                          }
+                        >
+                          —
+                        </button>
+                      </td>
+                    );
+                  })}
+                  <td>
+                    {row.extraPunches.length === 0 ? (
+                      "—"
+                    ) : (
+                      <div className="extra-list">
+                        {row.extraPunches.map((extra) => (
+                          <span
+                            key={extra.uuid}
+                            className={
+                              extra.reason === "after_race_end"
+                                ? "badge-after-end"
+                                : "badge-extra"
+                            }
+                          >
+                            {extra.checkName} {formatClockTenth(extra.timestampIso)} (
+                            {extra.reason.replace(/_/g, " ")})
+                            <button
+                              type="button"
+                              className="inline-del"
+                              onClick={() =>
+                                void handleDeletePunch(
+                                  extra.uuid,
+                                  row.riderNumber,
+                                  extra.checkName,
+                                )
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className={`btn small ${row.included ? "" : "primary"}`}
+                      onClick={() => toggleInclude(row)}
+                    >
+                      {row.included ? "Remove" : "Include"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       </section>
-      {editId ? (
-        <div className="dialog" role="dialog" aria-label="Edit punch">
-          <div className="card">
-            <h2>Edit punch</h2>
-            <Field label="Number">
-              <input
-                value={editNumber}
-                onChange={(event) => setEditNumber(event.target.value)}
-              />
-            </Field>
-            <Field label="Station">
-              <select
-                value={editCheck}
-                onChange={(event) => setEditCheck(event.target.value)}
-              >
-                {race.checks.map((check) => (
-                  <option key={check.id} value={check.id}>
-                    {check.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Time">
-              <input
-                type="datetime-local"
-                step={1}
-                value={editWhen}
-                onChange={(event) => setEditWhen(event.target.value)}
-              />
-            </Field>
-            <Field label="Reason">
-              <input
-                value={editReason}
-                onChange={(event) => setEditReason(event.target.value)}
-              />
-            </Field>
-            <button type="button" className="btn primary" onClick={() => void saveEdit()}>
-              Save edit
-            </button>
-            <button type="button" className="btn" onClick={() => setEditId(null)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
-
-  async function saveEdit() {
-    const punch = punches.find((entry) => entry.uuid === editId);
-    if (!punch) return;
-    const reason = editReason.trim();
-    if (reason.length < 3) {
-      setError("Enter a short reason for this edit.");
-      return;
-    }
-    const riderNumber = Number(editNumber);
-    if (!Number.isInteger(riderNumber) || riderNumber < 1) {
-      setError("Enter the rider number.");
-      return;
-    }
-    const timestamp = fromLocalInput(editWhen);
-    const replacement = punchSchema.parse({
-      ...punch,
-      uuid: crypto.randomUUID(),
-      riderNumber,
-      checkId: editCheck || punch.checkId,
-      timestamp,
-      correctedAt: timestamp,
-      createdAt: new Date().toISOString(),
-      voided: false,
-      deviceId: "laptop",
-    });
-    setError(null);
-    try {
-      await sync.voidPunch(punch.uuid);
-      await sync.addPaperPunch(replacement);
-      await hub.change(reason, (current, audit) => ({
-        ...current,
-        changelog: [
-          ...current.changelog,
-          createChangelogEntry({
-            id: audit.entryId,
-            who: audit.who,
-            when: audit.when,
-            why: reason,
-            entity: { type: "punch", id: punch.uuid },
-            action: "change",
-            before: {
-              riderNumber: punch.riderNumber,
-              checkId: punch.checkId,
-              timestamp: punch.timestamp,
-            },
-            after: {
-              riderNumber,
-              checkId: replacement.checkId,
-              timestamp,
-              replacement: replacement.uuid,
-            },
-          }),
-        ],
-      }));
-      setEditId(null);
-    } catch (caught) {
-      setError(messageOf(caught));
-    }
-  }
-
-  async function voidOne(punch: Punch) {
-    const why = window.prompt("Short reason for removing this time")?.trim() ?? "";
-    if (why.length < 3) {
-      setError("Enter a short reason.");
-      return;
-    }
-    setError(null);
-    try {
-      await sync.voidPunch(punch.uuid);
-      await hub.change(why, (current, audit) => ({
-        ...current,
-        changelog: [
-          ...current.changelog,
-          createChangelogEntry({
-            id: audit.entryId,
-            who: audit.who,
-            when: audit.when,
-            why: audit.why,
-            entity: { type: "punch", id: punch.uuid },
-            action: "change",
-            before: { voided: false },
-            after: { voided: true },
-          }),
-        ],
-      }));
-    } catch (caught) {
-      setError(messageOf(caught));
-    }
-  }
-}
-
-function checkName(
-  race: { races: { checks: { id: string; name: string }[] }[] },
-  checkId: string,
-): string {
-  for (const entry of race.races) {
-    const check = entry.checks.find((item) => item.id === checkId);
-    if (check) return check.name;
-  }
-  return checkId;
-}
-
-function lapSummary(row: ResultRow): string {
-  const laps = new Map<number, string[]>();
-  for (const check of row.checkResults) {
-    if (check.lap === undefined) continue;
-    const list = laps.get(check.lap) ?? [];
-    const mark = check.countsForScore ? formatSeconds(check.cumulativeSeconds) : "review";
-    list.push(`${check.checkId} ${mark}`);
-    laps.set(check.lap, list);
-  }
-  if (laps.size === 0) return "—";
-  return [...laps.entries()]
-    .map(([lap, parts]) => `Lap ${lap}: ${parts.join(", ")}`)
-    .join(" · ");
-}
-
-function formatClockDuration(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  const clock = `${minutes}:${String(seconds).padStart(2, "0")}`;
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
-    : clock;
-}
-
-function formatSeconds(seconds: number | null): string {
-  if (seconds === null) return "—";
-  const whole = Math.max(0, Math.round(seconds));
-  const hours = Math.floor(whole / 3600);
-  const minutes = Math.floor((whole % 3600) / 60);
-  const remain = whole % 60;
-  const clock = `${minutes}:${String(remain).padStart(2, "0")}`;
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remain).padStart(2, "0")}`
-    : clock;
-}
-
-function toLocalInput(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function fromLocalInput(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) throw new Error("Enter the time from the paper.");
-  return date.toISOString();
 }

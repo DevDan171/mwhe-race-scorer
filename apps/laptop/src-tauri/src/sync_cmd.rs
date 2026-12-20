@@ -64,7 +64,7 @@ async fn ensure(state: &SyncApp) -> Result<RunningHandle, String> {
             });
         }
     }
-    let hub = share(Hub::new("0.6.0"));
+    let hub = share(Hub::new("0.7.0"));
     listen(hub.clone(), SYNC_PORT)
         .await
         .map_err(|err| format!("Could not listen for phones on port {SYNC_PORT}: {err}"))?;
@@ -86,9 +86,10 @@ async fn ensure(state: &SyncApp) -> Result<RunningHandle, String> {
 #[tauri::command]
 pub async fn sync_seed(state: State<'_, SyncApp>, input: SeedInput) -> Result<Snapshot, String> {
     let running = ensure(&state).await?;
+    let urls = lan_urls(SYNC_PORT);
     let mut hub = running.hub.write().await;
     hub.seed(input.stored, input.roster_deltas, &input.hub_version)?;
-    Ok(hub.snapshot(&running.urls))
+    Ok(hub.snapshot(&urls))
 }
 
 #[tauri::command]
@@ -102,8 +103,9 @@ pub async fn sync_set_roster(state: State<'_, SyncApp>, deltas: Vec<Value>) -> R
 #[tauri::command]
 pub async fn sync_snapshot(state: State<'_, SyncApp>) -> Result<Snapshot, String> {
     let running = running(&state)?;
+    let urls = lan_urls(SYNC_PORT);
     let hub = running.hub.read().await;
-    Ok(hub.snapshot(&running.urls))
+    Ok(hub.snapshot(&urls))
 }
 
 #[tauri::command]
@@ -221,9 +223,10 @@ pub async fn sync_reopen_race(state: State<'_, SyncApp>) -> Result<Snapshot, Str
 #[tauri::command]
 pub async fn sync_set_discovery(state: State<'_, SyncApp>, races: Value) -> Result<Snapshot, String> {
     let running = running(&state)?;
+    let urls = lan_urls(SYNC_PORT);
     let mut hub = running.hub.write().await;
     hub.set_discovery(races);
-    Ok(hub.snapshot(&running.urls))
+    Ok(hub.snapshot(&urls))
 }
 
 #[tauri::command]

@@ -585,7 +585,9 @@ export function submitPairRequest(hub: SyncHub, body: unknown, now: string): Hub
   if (ask.code) {
     const expires = current.pairingCodeExpiresAt;
     const fresh = expires ? Date.parse(expires) > Date.parse(now) : false;
-    if (!fresh || ask.code !== current.pairingCode) {
+    const matches =
+      current.pairingCode !== null && secretsMatch(current.pairingCode, ask.code);
+    if (!fresh || !matches) {
       return {
         hub: current,
         status: 401,
@@ -866,6 +868,7 @@ export function applyPunchPush(
     message.deviceNow !== undefined
       ? clockOffsetMs(message.deviceNow, laptopNow)
       : (station.clockOffsetMs ?? 0);
+  const effectiveOffset = message.measuredOffsetMs ?? offset;
   const next = stationRecordSchema.parse({
     ...station,
     deviceId: message.deviceId,
@@ -885,7 +888,7 @@ export function applyPunchPush(
     schemaVersion: SCHEMA_VERSION,
     type: "sync_result",
     laptopNow,
-    clockOffsetMs: offset,
+    clockOffsetMs: effectiveOffset,
     accepted: merged.accepted,
     duplicates: merged.duplicates,
     voidsApplied: merged.voidsApplied,
@@ -921,6 +924,7 @@ function applyRosterGet(
 ): HubAnswer {
   const station = stationForSecret(hub, secret);
   if (!station) return unauthorized(hub);
+  if (station.revoked) return revokedAnswer(hub);
   const since = readSince(path);
   if (since === null) return badRequest(hub, "Roster sync needs a since version.");
   const body = rosterSyncSchema.parse({

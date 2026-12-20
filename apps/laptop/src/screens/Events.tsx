@@ -1,9 +1,4 @@
-import {
-  previewReimport,
-  type EventSummary,
-  type RacePackage,
-  type ReimportPreview,
-} from "@mwhe/core";
+import { type EventSummary, type RacePackage, type ReimportPreview } from "@mwhe/core";
 import { useEffect, useMemo, useState } from "react";
 
 import { formatDay } from "../format";
@@ -86,7 +81,7 @@ export function Events() {
       const current = hub.events[row.id];
       if (!current) throw new Error("Import the event first.");
       setIncoming(racePackage);
-      setPreview(previewReimport(current, racePackage));
+      setPreview(hub.previewImported(racePackage));
     } catch (caught) {
       setError(messageOf(caught));
     } finally {

@@ -55,17 +55,46 @@ export default async function (req) {
       return fail(400, "too_many", "Upload at most 50 riders at a time");
     }
 
-    const db = base44.asServiceRole.entities;
-    const created = [];
+    const parsedRiders = [];
     for (const rider of riders) {
       const parsed = parseRider(rider);
       if (parsed.error) return fail(400, parsed.error, parsed.message);
+      parsedRiders.push(parsed);
+    }
+
+    const db = base44.asServiceRole.entities;
+    const year = new Date().getUTCFullYear();
+    const existingList = await db.Rider.filter({ series_year: year }).catch(() => []);
+    const existingByNumber = new Map(
+      (Array.isArray(existingList) ? existingList : []).map((row) => [
+        Number(row.bike_number),
+        row,
+      ]),
+    );
+
+    const created = [];
+    for (const parsed of parsedRiders) {
+      const prior = existingByNumber.get(parsed.bikeNumber);
+      if (prior && prior.id) {
+        const sameName =
+          clean(prior.first_name).toLowerCase() === parsed.firstName.toLowerCase() &&
+          clean(prior.last_name).toLowerCase() === parsed.lastName.toLowerCase();
+        if (sameName) {
+          created.push({ localId: parsed.localId, seriesId: String(prior.id) });
+          continue;
+        }
+        return fail(
+          409,
+          "duplicate_number",
+          "Bike number #" + parsed.bikeNumber + " is already registered for " + year,
+        );
+      }
       const row = await db.Rider.create({
         first_name: parsed.firstName,
         last_name: parsed.lastName,
         bike_number: parsed.bikeNumber,
         rider_class: parsed.riderClass,
-        series_year: new Date().getUTCFullYear(),
+        series_year: year,
         date_of_birth: parsed.dateOfBirth,
         phone: parsed.phone,
         email: parsed.email,
@@ -75,6 +104,7 @@ export default async function (req) {
         safety_acknowledged: parsed.safetyAcknowledgedAt,
         registration_status: "active",
       });
+      existingByNumber.set(parsed.bikeNumber, row);
       created.push({
         localId: parsed.localId,
         seriesId: String(row && row.id ? row.id : ""),

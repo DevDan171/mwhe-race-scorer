@@ -23,7 +23,7 @@ const EVENT_NAV: { id: ScreenId; label: string }[] = [
   { id: "registration", label: "Registration" },
   { id: "lookup", label: "Rider lookup" },
   { id: "stations", label: "Stations" },
-  { id: "scoring", label: "Scoring" },
+  { id: "scoring", label: "Punch review" },
   { id: "results", label: "Results" },
 ];
 

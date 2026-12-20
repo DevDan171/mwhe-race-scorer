@@ -5,7 +5,7 @@ export function Keypad({
   disabled,
   onChange,
   onPunch,
-  actionLabel = "Punch",
+  actionLabel = "PUNCH",
 }: {
   value: string;
   disabled: boolean;
@@ -37,11 +37,11 @@ export function Keypad({
         ))}
         <button
           type="button"
-          className="key"
+          className="key key-secondary"
           disabled={disabled || value.length === 0}
-          onClick={() => onChange(value.slice(0, -1))}
+          onClick={() => onChange("")}
         >
-          Del
+          Clear
         </button>
         <button
           type="button"
@@ -53,13 +53,21 @@ export function Keypad({
         </button>
         <button
           type="button"
-          className="key punch"
+          className="key key-secondary"
           disabled={disabled || value.length === 0}
-          onClick={onPunch}
+          onClick={() => onChange(value.slice(0, -1))}
         >
-          {actionLabel}
+          ⌫
         </button>
       </div>
+      <button
+        type="button"
+        className="key punch wide-punch"
+        disabled={disabled || value.length === 0}
+        onClick={onPunch}
+      >
+        {actionLabel}
+      </button>
     </div>
   );
 }

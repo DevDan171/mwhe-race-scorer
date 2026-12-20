@@ -624,6 +624,9 @@ function readPlannedStart(race, label, warn) {
   let text = clean(race.start_at);
   if (!text) return null;
   if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) {
+    const tz = clean(race.timezone) || "America/Chicago";
+    const resolved = localDateTimeToIso(text.replace(" ", "T"), tz);
+    if (resolved) return resolved;
     text = text.replace(" ", "T") + "Z";
   }
   const ms = Date.parse(text);
@@ -636,6 +639,45 @@ function readPlannedStart(race, label, warn) {
     return null;
   }
   return new Date(ms).toISOString();
+}
+
+function localDateTimeToIso(naiveIso, timeZone) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(
+    naiveIso,
+  );
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6] || "0");
+  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(guessUtc));
+    const map = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const asUtc = Date.UTC(
+      Number(map.year),
+      Number(map.month) - 1,
+      Number(map.day),
+      Number(map.hour) % 24,
+      Number(map.minute),
+      Number(map.second),
+    );
+    const offsetMs = asUtc - guessUtc;
+    return new Date(guessUtc - offsetMs).toISOString();
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

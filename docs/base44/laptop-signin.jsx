@@ -43,9 +43,13 @@ export default function LaptopSignIn() {
       return;
     }
     setAccount(user);
-    // Already signed in, including the return from Google. Hand the code
-    // back immediately. Do not wait for a Continue click.
-    await issue(state);
+    // Only auto-issue immediately after returning from our own Google redirect.
+    // Otherwise require an explicit Continue click to prevent drive-by code minting.
+    if (sessionStorage.getItem(PENDING_KEY) === "1") {
+      await issue(state);
+    } else {
+      setMessage("Click Continue to sign in to MWHE Race Scorer on this computer.");
+    }
   }
 
   async function issue(state) {
@@ -56,21 +60,14 @@ export default function LaptopSignIn() {
       if (!body || body.ok !== true || typeof body.code !== "string") {
         const text = (body && body.message) || "The sign-in code could not be created";
         setMessage(text);
-        if (window.opener && !window.opener.closed) {
-          window.opener.postMessage(
-            { source: "mwhe-laptop-signin", state, error: text },
-            "*",
-          );
-        }
+        notifySameOriginOpener({ source: "mwhe-laptop-signin", state, error: text });
         return;
       }
       sessionStorage.removeItem(PENDING_KEY);
       setCode(body.code);
       setMessage("You can close this window. MWHE Race Scorer will finish signing in.");
       const handoff = { source: "mwhe-laptop-signin", code: body.code, state };
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(handoff, "*");
-      }
+      notifySameOriginOpener(handoff);
       const callback = allowedCallback(sessionStorage.getItem(CALLBACK_KEY) || "");
       if (callback) {
         const next = new URL(callback);
@@ -82,12 +79,7 @@ export default function LaptopSignIn() {
       const text = (error && error.data && error.data.message) || error.message;
       const sentence = text || "The sign-in code could not be created";
       setMessage(sentence);
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(
-          { source: "mwhe-laptop-signin", state, error: sentence },
-          "*",
-        );
-      }
+      notifySameOriginOpener({ source: "mwhe-laptop-signin", state, error: sentence });
     }
   }
 
@@ -126,6 +118,16 @@ export default function LaptopSignIn() {
       ) : null}
     </main>
   );
+}
+
+function notifySameOriginOpener(payload) {
+  if (!window.opener || window.opener.closed) return;
+  try {
+    // Restrict postMessage strictly to this site's own origin (never "*").
+    window.opener.postMessage(payload, window.location.origin);
+  } catch {
+    // Cross-origin opener is ignored; loopback callback or manual code is used instead.
+  }
 }
 
 function allowedCallback(value) {

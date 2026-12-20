@@ -11,6 +11,7 @@ import type {
 import { resultsPayloadSchema } from "../schemas/results.js";
 import type { StartTime } from "../schemas/start-time.js";
 import { PROTEST_WINDOW_MINUTES, SCHEMA_VERSION } from "../version.js";
+import { correctPhoneTime } from "../sync/punches.js";
 import { multiLapCount, requiredScoringPasses } from "./end-mode.js";
 import { assignLapPasses } from "./laps.js";
 import { placeLateStarters } from "./late-starter.js";
@@ -192,7 +193,9 @@ function startForRider(
 }
 
 function punchInstantMs(punch: Punch): number {
-  return parseIsoMs(punch.correctedAt ?? punch.timestamp);
+  return parseIsoMs(
+    punch.correctedAt ?? correctPhoneTime(punch.timestamp, punch.clockOffsetMs ?? 0),
+  );
 }
 
 function warnDuplicateStarts(

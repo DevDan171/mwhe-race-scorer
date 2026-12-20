@@ -8,8 +8,8 @@ import type {
   StationRole,
   StationUpdateManifest,
 } from "@mwhe/core";
-import { discoveryFromPackage } from "@mwhe/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { discoveriesFromPackage } from "@mwhe/core";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { openLaptopBackend } from "../db/open";
 import { messageOf } from "../message";
@@ -70,13 +70,20 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const clientRef = useRef<SyncClient | null>(null);
   const storeRef = useRef<SyncStore | null>(null);
   const savedJson = useRef("");
+  const viewJson = useRef("");
+  const seqRef = useRef(0);
   const storeFailed = useRef(false);
   const rosterKey = useRef<string | null>(null);
   const [view, setView] = useState<SyncView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function remember(next: SyncView) {
-    setView(next);
+  const remember = useCallback(async (next: SyncView, seq?: number) => {
+    if (seq !== undefined && seq < seqRef.current) return;
+    const nextViewJson = JSON.stringify(next);
+    if (nextViewJson !== viewJson.current) {
+      viewJson.current = nextViewJson;
+      setView(next);
+    }
     const store = storeRef.current;
     if (!store) return;
     try {
@@ -94,7 +101,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       storeFailed.current = true;
       setError(messageOf(caught));
     }
-  }
+  }, []);
 
   useEffect(() => {
     if (!hub.ready || !version) return;
@@ -121,9 +128,10 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           hub.state?.rosterVersion,
         );
         timer = window.setInterval(() => {
+          const seq = ++seqRef.current;
           void client
             .snapshot()
-            .then((next) => remember(next))
+            .then((next) => remember(next, seq))
             .catch((caught) => setError(messageOf(caught)));
         }, 2000);
       } catch (caught) {
@@ -155,111 +163,120 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }, [eventId, rosterVersion, view]);
 
   const raceKey = hub.state
-    ? JSON.stringify(discoveryFromPackage(hub.state.race).startRows) +
+    ? JSON.stringify(discoveriesFromPackage(hub.state.race)) +
       hub.state.race.event.updatedAt +
       hub.state.race.races.map((race) => race.updatedAt).join(",")
     : "";
+  const isReady = view !== null;
   useEffect(() => {
     const client = clientRef.current;
-    if (!client || !hub.state || !view) return;
+    if (!client || !hub.state || !isReady) return;
+    const seq = ++seqRef.current;
     void client
-      .setDiscovery([discoveryFromPackage(hub.state.race)])
-      .then((next) => remember(next))
+      .setDiscovery(discoveriesFromPackage(hub.state.race))
+      .then((next) => remember(next, seq))
       .catch((caught) => setError(messageOf(caught)));
-    // Republish the row plan whenever race setup changes, even off the Stations screen.
+    // Republish the row plan for all races whenever race setup changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [raceKey, view !== null]);
+  }, [raceKey, isReady]);
 
-  async function commit(
-    work: (client: SyncClient) => Promise<SyncView>,
-  ): Promise<SyncView> {
-    const client = clientRef.current;
-    if (!client) throw new Error("Stations are still opening.");
-    const next = await work(client);
-    await remember(next);
-    return next;
-  }
-
-  const api: SyncApi = {
-    view,
-    error,
-    ready: view !== null,
-    async createPairing(input) {
+  const commit = useCallback(
+    async (work: (client: SyncClient) => Promise<SyncView>): Promise<SyncView> => {
       const client = clientRef.current;
       if (!client) throw new Error("Stations are still opening.");
-      const pair = await client.createPairing(input);
-      await remember(pair.view);
-      return pair.payload;
+      const seq = ++seqRef.current;
+      const next = await work(client);
+      await remember(next, seq);
+      return next;
     },
-    async showPairing(pairingId, hubUrl) {
-      const client = clientRef.current;
-      if (!client) throw new Error("Stations are still opening.");
-      const shown = await client.showPairing(pairingId, hubUrl);
-      await remember(shown.view);
-      return shown.payload;
-    },
-    async importPunchText(text) {
-      await commit((client) => client.importPunchText(text));
-    },
-    rosterQr(eventIdForQr, since) {
-      const client = clientRef.current;
-      if (!client) return Promise.reject(new Error("Stations are still opening."));
-      return client.rosterQr(eventIdForQr, since);
-    },
-    async setClockWarnMs(ms) {
-      await commit((client) => client.setClockWarnMs(ms));
-    },
-    async setManualStart(start) {
-      await commit((client) => client.setManualStart(start));
-    },
-    async setRowClock(start) {
-      await commit((client) => client.setRowClock(start));
-    },
-    async setStationUpdate(manifest, apkBase64) {
-      const client = clientRef.current;
-      if (!client) return;
-      await client.setStationUpdate(manifest, apkBase64);
-    },
-    async addPaperPunch(punch) {
-      await commit((client) => client.addPaperPunch(punch));
-    },
-    async voidPunch(uuid) {
-      await commit((client) => client.voidPunch(uuid));
-    },
-    async unvoidPunch(uuid) {
-      await commit((client) => client.unvoidPunch(uuid));
-    },
-    async clearManualStart(riderNumber) {
-      await commit((client) => client.clearManualStart(riderNumber));
-    },
-    async forgetStation(pairingId) {
-      await commit((client) => client.forgetStation(pairingId));
-    },
-    async setDiscovery(races) {
-      await commit((client) => client.setDiscovery(races));
-    },
-    async setPairingCode(code, expiresAt) {
-      await commit((client) => client.setPairingCode(code, expiresAt));
-    },
-    async setAdminPin(pin) {
-      await commit((client) => client.setAdminPin(pin));
-    },
-    async approvePair(requestId, assignment) {
-      await commit((client) => client.approvePair(requestId, assignment));
-    },
-    async denyPair(requestId) {
-      await commit((client) => client.denyPair(requestId));
-    },
-    async clearPractice() {
-      await commit((client) => client.clearPractice());
-    },
-    async endRace(endedAt) {
-      await commit((client) => client.endRace(endedAt));
-    },
-    async reopenRace() {
-      await commit((client) => client.reopenRace());
-    },
-  };
+    [remember],
+  );
+
+  const api = useMemo<SyncApi>(
+    () => ({
+      view,
+      error,
+      ready: view !== null,
+      async createPairing(input) {
+        const client = clientRef.current;
+        if (!client) throw new Error("Stations are still opening.");
+        const seq = ++seqRef.current;
+        const pair = await client.createPairing(input);
+        await remember(pair.view, seq);
+        return pair.payload;
+      },
+      async showPairing(pairingId, hubUrl) {
+        const client = clientRef.current;
+        if (!client) throw new Error("Stations are still opening.");
+        const seq = ++seqRef.current;
+        const shown = await client.showPairing(pairingId, hubUrl);
+        await remember(shown.view, seq);
+        return shown.payload;
+      },
+      async importPunchText(text) {
+        await commit((client) => client.importPunchText(text));
+      },
+      rosterQr(eventIdForQr, since) {
+        const client = clientRef.current;
+        if (!client) return Promise.reject(new Error("Stations are still opening."));
+        return client.rosterQr(eventIdForQr, since);
+      },
+      async setClockWarnMs(ms) {
+        await commit((client) => client.setClockWarnMs(ms));
+      },
+      async setManualStart(start) {
+        await commit((client) => client.setManualStart(start));
+      },
+      async setRowClock(start) {
+        await commit((client) => client.setRowClock(start));
+      },
+      async setStationUpdate(manifest, apkBase64) {
+        const client = clientRef.current;
+        if (!client) return;
+        await client.setStationUpdate(manifest, apkBase64);
+      },
+      async addPaperPunch(punch) {
+        await commit((client) => client.addPaperPunch(punch));
+      },
+      async voidPunch(uuid) {
+        await commit((client) => client.voidPunch(uuid));
+      },
+      async unvoidPunch(uuid) {
+        await commit((client) => client.unvoidPunch(uuid));
+      },
+      async clearManualStart(riderNumber) {
+        await commit((client) => client.clearManualStart(riderNumber));
+      },
+      async forgetStation(pairingId) {
+        await commit((client) => client.forgetStation(pairingId));
+      },
+      async setDiscovery(races) {
+        await commit((client) => client.setDiscovery(races));
+      },
+      async setPairingCode(code, expiresAt) {
+        await commit((client) => client.setPairingCode(code, expiresAt));
+      },
+      async setAdminPin(pin) {
+        await commit((client) => client.setAdminPin(pin));
+      },
+      async approvePair(requestId, assignment) {
+        await commit((client) => client.approvePair(requestId, assignment));
+      },
+      async denyPair(requestId) {
+        await commit((client) => client.denyPair(requestId));
+      },
+      async clearPractice() {
+        await commit((client) => client.clearPractice());
+      },
+      async endRace(endedAt) {
+        await commit((client) => client.endRace(endedAt));
+      },
+      async reopenRace() {
+        await commit((client) => client.reopenRace());
+      },
+    }),
+    [commit, error, remember, view],
+  );
 
   return <SyncContext.Provider value={api}>{children}</SyncContext.Provider>;
 }

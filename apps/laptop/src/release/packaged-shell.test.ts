@@ -128,7 +128,7 @@ describe("packaged laptop shell", () => {
     expect(cargo).toMatch(/keyring\s*=\s*\{[^}]*"windows-native"/s);
     const lock = readFileSync(resolve(root, "src-tauri/Cargo.lock"), "utf8");
     const keyring =
-      /name = "keyring"\nversion = "3\.6\.3"\n[\s\S]*?\ndependencies = \[([\s\S]*?)\]/.exec(
+      /name = "keyring"\r?\nversion = "3\.6\.3"\r?\n[\s\S]*?\r?\ndependencies = \[([\s\S]*?)\]/.exec(
         lock,
       );
     expect(keyring?.[1]).toMatch(/"windows-sys(?: [^"]+)?"/);

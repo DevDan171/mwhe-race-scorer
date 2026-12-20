@@ -45,14 +45,16 @@ public class StationForegroundService extends Service {
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        stopSelf(startId);
     }
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        Intent restart = new Intent(this, MainActivity.class);
-        restart.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        startActivity(restart);
         super.onTaskRemoved(rootIntent);
     }
 

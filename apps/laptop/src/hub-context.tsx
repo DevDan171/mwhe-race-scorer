@@ -70,6 +70,9 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const [uploads, setUploads] = useState<SeriesRiderUpload[]>([]);
   const [lockedContactEventIds, setLockedContactEventIds] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const lockedCipherRef = useRef<string | null>(null);
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const flushingUploadsRef = useRef(false);
   const record = useRef<Session>({
     operatorName,
     baseUrl,
@@ -92,34 +95,50 @@ export function HubProvider({ children }: { children: ReactNode }) {
   };
 
   const persist = useCallback(async (next: Session) => {
-    const opened = backend.current;
-    const key = vaultKey.current;
-    if (!opened) throw new Error("The race database is not open");
-    const privateCipher = key ? await sealVault(key, next.events, next.uploads) : null;
-    setLockedContactEventIds(next.lockedContactEventIds);
-    const active = next.activeEventId ? (next.events[next.activeEventId] ?? null) : null;
-    await opened.store.save({
-      operatorName: next.operatorName,
-      baseUrl: next.baseUrl,
-      appId: next.appId,
-      account: next.account,
-      state: active,
-      events: next.events,
-      activeEventId: active ? next.activeEventId : null,
-      privateCipher,
-      lockedContactEventIds: next.lockedContactEventIds,
+    const run = persistQueueRef.current.then(async () => {
+      const opened = backend.current;
+      const key = vaultKey.current;
+      if (!opened) throw new Error("The race database is not open");
+      const sealed = key ? await sealVault(key, next.events, next.uploads) : null;
+      // Preserve the unreadable vault ciphertext while any event still has locked contacts.
+      const privateCipher =
+        sealed === null &&
+        next.lockedContactEventIds.length > 0 &&
+        lockedCipherRef.current
+          ? lockedCipherRef.current
+          : sealed;
+      if (next.lockedContactEventIds.length === 0) {
+        lockedCipherRef.current = null;
+      }
+      setLockedContactEventIds(next.lockedContactEventIds);
+      const active = next.activeEventId
+        ? (next.events[next.activeEventId] ?? null)
+        : null;
+      await opened.store.save({
+        operatorName: next.operatorName,
+        baseUrl: next.baseUrl,
+        appId: next.appId,
+        account: next.account,
+        state: active,
+        events: next.events,
+        activeEventId: active ? next.activeEventId : null,
+        privateCipher,
+        lockedContactEventIds: next.lockedContactEventIds,
+      });
+      record.current = {
+        ...next,
+        activeEventId: active ? next.activeEventId : null,
+      };
+      setOperatorName(next.operatorName);
+      setBaseUrl(next.baseUrl);
+      setAppId(next.appId);
+      setAccount(next.account);
+      setEvents(next.events);
+      setActiveEventId(active ? next.activeEventId : null);
+      setUploads(next.uploads);
     });
-    record.current = {
-      ...next,
-      activeEventId: active ? next.activeEventId : null,
-    };
-    setOperatorName(next.operatorName);
-    setBaseUrl(next.baseUrl);
-    setAppId(next.appId);
-    setAccount(next.account);
-    setEvents(next.events);
-    setActiveEventId(active ? next.activeEventId : null);
-    setUploads(next.uploads);
+    persistQueueRef.current = run.catch(() => {});
+    return run;
   }, []);
 
   useEffect(() => {
@@ -133,8 +152,11 @@ export function HubProvider({ children }: { children: ReactNode }) {
         const openedVault = await readSavedVault(key, saved.privateCipher);
         const restored = restoreEvents(saved.events, openedVault.vault.events);
         let nextLockedIds = saved.lockedContactEventIds;
-        if (openedVault.locked && nextLockedIds.length === 0) {
-          nextLockedIds = Object.keys(restored);
+        if (openedVault.locked) {
+          lockedCipherRef.current = saved.privateCipher;
+          if (nextLockedIds.length === 0) {
+            nextLockedIds = Object.keys(restored);
+          }
         }
         const token = await opened.credentials.readToken();
         if (cancelled) return;
@@ -487,11 +509,13 @@ export function HubProvider({ children }: { children: ReactNode }) {
   );
 
   const flushUploads = useCallback(async () => {
+    if (flushingUploadsRef.current) return;
     const pending = record.current.uploads;
     const opened = backend.current;
     if (!opened || pending.length === 0) return;
     const token = await opened.credentials.readToken();
     if (!token) return;
+    flushingUploadsRef.current = true;
     try {
       const created = await uploadSeriesRiders({
         baseUrl: record.current.baseUrl,
@@ -520,6 +544,8 @@ export function HubProvider({ children }: { children: ReactNode }) {
           "New series riders are saved here and will upload the next time the site answers.",
         );
       }
+    } finally {
+      flushingUploadsRef.current = false;
     }
   }, [noteRejected, persist]);
 

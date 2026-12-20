@@ -61,13 +61,15 @@ export function startRowsForPhone(
   race: Race,
   registrations: readonly EventRegistration[],
 ): StartRowBrief[] {
-  return planStartOrder(race, registrations).rows.map((row) => ({
-    order: row.rowNumber,
-    label: row.label,
-    classes: [...row.classes],
-    riderNumbers: row.riders.map((rider) => rider.riderNumber),
-    startedAt: row.startedAt,
-  }));
+  return planStartOrder(race, registrations)
+    .rows.filter((row) => row.classes.length > 0)
+    .map((row) => ({
+      order: row.rowNumber,
+      label: row.label,
+      classes: [...row.classes],
+      riderNumbers: row.riders.map((rider) => rider.riderNumber),
+      startedAt: row.startedAt,
+    }));
 }
 
 export function planStartOrder(
@@ -88,7 +90,12 @@ export function planStartOrder(
     const classRows = ordered.filter((row) => row.classes.includes(riderClass));
     const classRowNumbers = classRows.map((row) => row.order);
     const riders = registrations
-      .filter((registration) => registration.class === riderClass)
+      .filter(
+        (registration) =>
+          registration.class === riderClass &&
+          (!registration.enteredRaceIds?.length ||
+            registration.enteredRaceIds.includes(race.id)),
+      )
       .sort(compareRegistrationOrder);
     const assigned = new Map<number, EventRegistration[]>();
     const unassigned: EventRegistration[] = [];

@@ -78,7 +78,8 @@ describe("station sync client", () => {
     expect(outcome.ok).toBe(true);
     expect(outcome.state.roster?.riders[0]?.name).toBe("Alex Hargrove");
     expect(outcome.state.setup?.offsetConfirmed).toBe(true);
-    expect(outcome.state.setup?.clockOffsetMs).toBe(2_000);
+    expect(outcome.state.setup?.clockOffsetMs).toBeGreaterThanOrEqual(2_000);
+    expect(outcome.state.setup?.clockOffsetMs).toBeLessThan(2_500);
     expect(outcome.state.punches).toHaveLength(1);
     const again = await syncWithHub(outcome.state, {
       deviceNow: NOW,

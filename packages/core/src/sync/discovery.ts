@@ -1,10 +1,9 @@
-import { primaryRace, type RacePackage } from "../schemas/race-package.js";
+import { primaryRace, type Race, type RacePackage } from "../schemas/race-package.js";
 import { startRowsForPhone } from "../scoring/start-order.js";
 import { discoveryRaceSchema, type DiscoveryRace } from "./hub.js";
 
-/** Stations a phone can pair to. Finish is the last check, named Finish. */
-export function discoveryFromPackage(pack: RacePackage): DiscoveryRace {
-  const race = primaryRace(pack.races);
+/** Stations a phone can pair to for one race. Finish is the last check, named Finish. */
+export function discoveryForRace(pack: RacePackage, race: Race): DiscoveryRace {
   const checks = [...race.checks].sort((a, b) => a.order - b.order);
   const finish = checks.at(-1);
   return discoveryRaceSchema.parse({
@@ -29,4 +28,14 @@ export function discoveryFromPackage(pack: RacePackage): DiscoveryRace {
     ],
     startRows: startRowsForPhone(race, pack.registrations),
   });
+}
+
+/** Stations a phone can pair to across every race in the event. */
+export function discoveriesFromPackage(pack: RacePackage): DiscoveryRace[] {
+  return pack.races.map((race) => discoveryForRace(pack, race));
+}
+
+/** Stations a phone can pair to for the primary race. */
+export function discoveryFromPackage(pack: RacePackage): DiscoveryRace {
+  return discoveryForRace(pack, primaryRace(pack.races));
 }

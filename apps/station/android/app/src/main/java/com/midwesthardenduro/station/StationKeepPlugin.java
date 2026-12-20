@@ -27,10 +27,14 @@ public class StationKeepPlugin extends Plugin {
         Intent intent = new Intent(getContext(), StationForegroundService.class);
         intent.putExtra("title", title);
         intent.putExtra("body", body);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getContext().startForegroundService(intent);
-        } else {
-            getContext().startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                getContext().startForegroundService(intent);
+            } else {
+                getContext().startService(intent);
+            }
+        } catch (RuntimeException ignored) {
+            // Android 12+ may disallow foreground service starts if briefly backgrounded.
         }
         if (getActivity() != null) {
             getActivity().runOnUiThread(() -> getActivity()
@@ -64,7 +68,11 @@ public class StationKeepPlugin extends Plugin {
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
             intent.setData(Uri.parse("package:" + pkg));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
+            try {
+                getContext().startActivity(intent);
+            } catch (RuntimeException ignored) {
+                // Some OEM builds do not expose the battery optimization settings activity.
+            }
         }
     }
 }

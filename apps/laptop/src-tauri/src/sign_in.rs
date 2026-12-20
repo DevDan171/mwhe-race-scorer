@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 use std::thread;
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(600);
 
 struct Pending {
+    id: u64,
     cancel: Sender<()>,
     events: Receiver<CallbackEvent>,
 }
@@ -21,6 +23,7 @@ enum CallbackEvent {
 }
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+static NEXT_ATTEMPT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Validates the page, then asks the system to open it.
 /// The open itself runs off the UI thread. `that_detached` returns as soon as
@@ -53,7 +56,9 @@ pub(crate) fn start_sign_in_callback(state: String) -> Result<u16, String> {
     let mut slot = PENDING
         .lock()
         .map_err(|_| "Sign-in could not be started. Try again.".to_string())?;
+    let attempt_id = NEXT_ATTEMPT_ID.fetch_add(1, Ordering::Relaxed);
     *slot = Some(Pending {
+        id: attempt_id,
         cancel: cancel_tx,
         events: event_rx,
     });
@@ -66,7 +71,7 @@ pub(crate) fn start_sign_in_callback(state: String) -> Result<u16, String> {
 /// queued behind it never ran and Cancel could not be clicked.
 #[tauri::command]
 pub(crate) async fn wait_sign_in_callback() -> Result<String, String> {
-    let events = {
+    let (attempt_id, events) = {
         let mut slot = PENDING
             .lock()
             .map_err(|_| "Google sign-in did not finish.".to_string())?;
@@ -74,27 +79,29 @@ pub(crate) async fn wait_sign_in_callback() -> Result<String, String> {
             .take()
             .ok_or_else(|| "Google sign-in is not waiting.".to_string())?;
         // Keep the cancel sender alive until this wait ends by parking it.
+        let attempt_id = pending.id;
         let events = pending.events;
         *slot = Some(Pending {
+            id: attempt_id,
             cancel: pending.cancel,
             events: mpsc::channel().1,
         });
-        events
+        (attempt_id, events)
     };
     let waited = tauri::async_runtime::spawn_blocking(move || events.recv_timeout(WAIT))
         .await
         .map_err(|_| "Google sign-in did not finish. Try again.".to_string())?;
     match waited {
         Ok(CallbackEvent::Code(code)) => {
-            let _ = cancel_sign_in_callback();
+            cancel_sign_in_attempt(attempt_id);
             Ok(code)
         }
         Ok(CallbackEvent::Failed(message)) => {
-            let _ = cancel_sign_in_callback();
+            cancel_sign_in_attempt(attempt_id);
             Err(message)
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            let _ = cancel_sign_in_callback();
+            cancel_sign_in_attempt(attempt_id);
             Err(
                 "Google sign-in did not finish. Type the code from the browser, or try again."
                     .to_string(),
@@ -102,6 +109,16 @@ pub(crate) async fn wait_sign_in_callback() -> Result<String, String> {
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             Err("Google sign-in did not finish. Try again.".to_string())
+        }
+    }
+}
+
+fn cancel_sign_in_attempt(attempt_id: u64) {
+    if let Ok(mut slot) = PENDING.lock() {
+        if slot.as_ref().is_some_and(|pending| pending.id == attempt_id) {
+            if let Some(pending) = slot.take() {
+                let _ = pending.cancel.send(());
+            }
         }
     }
 }
@@ -177,6 +194,8 @@ enum CallbackRead {
 }
 
 fn read_callback(mut stream: TcpStream, expected_state: &str) -> CallbackRead {
+    // On Windows (Winsock2), accepted streams inherit non-blocking mode from the listener.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buffer = [0_u8; 8192];
     let mut read = 0;
@@ -355,6 +374,18 @@ fn validate_page_url(url: &str) -> Result<(), String> {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains('@') {
         return Err("Sign-in page URL is not allowed.".to_string());
+    }
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let allowed_host = host == "midwesthardenduro.com"
+        || host == "www.midwesthardenduro.com"
+        || host == "127.0.0.1"
+        || host == "localhost";
+    if !allowed_host {
+        return Err("Sign-in page host is not allowed.".to_string());
     }
     if url.to_ascii_lowercase().contains("access_token=") {
         return Err("Refusing to open a sign-in page that already has a token.".to_string());

@@ -175,6 +175,7 @@ pub struct Hub {
     pub admin_pin_hash: Option<String>,
     pub discovery_races: Value,
     pub race_ended_at: Option<String>,
+    code_failures: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -431,6 +432,7 @@ impl Hub {
             admin_pin_hash: None,
             discovery_races: json!([]),
             race_ended_at: None,
+            code_failures: Vec::new(),
         }
     }
 
@@ -541,6 +543,11 @@ impl Hub {
                 row_starts: Vec::new(),
                 rider_starts: Vec::new(),
                 manual_starts: Vec::new(),
+                pair_requests: Vec::new(),
+                pairing_code: None,
+                pairing_code_expires_at: None,
+                discovery_races: None,
+                race_ended_at: None,
             },
         };
         let row_starts = merge_row_starts(incoming.row_starts.clone(), &self.row_starts);
@@ -576,6 +583,25 @@ impl Hub {
         self.rider_starts = rider_starts;
         self.manual_starts = incoming.manual_starts;
         self.stations = stations.into_values().collect();
+        if self.race_ended_at.is_none() {
+            self.race_ended_at = incoming.race_ended_at;
+        }
+        if self.pair_requests.is_empty() && !incoming.pair_requests.is_empty() {
+            self.pair_requests = incoming.pair_requests;
+        }
+        if self.pairing_code.is_none() {
+            self.pairing_code = incoming.pairing_code;
+            self.pairing_code_expires = incoming.pairing_code_expires_at;
+        }
+        if let Some(discovery) = incoming.discovery_races {
+            if self
+                .discovery_races
+                .as_array()
+                .is_none_or(|items| items.is_empty())
+            {
+                self.discovery_races = discovery;
+            }
+        }
         Ok(())
     }
 
@@ -852,11 +878,27 @@ impl Hub {
             return bad("That pairing request was not understood.");
         }
         if let Some(code) = code.as_deref() {
+            self.code_failures
+                .retain(|stamp| chrono_gap_under(stamp, now, 60));
+            if self.code_failures.len() >= 10 {
+                return HttpReply {
+                    status: 429,
+                    body: error_body(
+                        "conflict",
+                        "Too many wrong pairing codes. Wait a minute and try again.",
+                    ),
+                };
+            }
             let fresh = self
                 .pairing_code_expires
                 .as_deref()
                 .is_some_and(|expires| expires > now);
-            if !fresh || self.pairing_code.as_deref() != Some(code) {
+            let matches = self
+                .pairing_code
+                .as_deref()
+                .is_some_and(|expected| secrets_match(expected, code));
+            if !fresh || !matches {
+                self.code_failures.push(now.to_string());
                 return HttpReply {
                     status: 401,
                     body: error_body(
@@ -1200,6 +1242,15 @@ impl Hub {
                 return bad("A punch in this upload is for a different check.");
             }
         }
+        let offset = if let Some(device_now) = &message.device_now {
+            match clock_offset(device_now, now) {
+                Ok(value) => value,
+                Err(()) => return bad("The phone clock could not be read."),
+            }
+        } else {
+            self.stations[index].clock_offset_ms.unwrap_or(0)
+        };
+        let effective_offset = message.measured_offset_ms.unwrap_or(offset);
         let (punches, accepted, duplicates, voids_applied) =
             merge_counts(&self.punches, &message.punches);
         let known_rows: std::collections::HashSet<_> = self
@@ -1233,14 +1284,6 @@ impl Hub {
             .as_ref()
             .map(|version| versions_match(&self.hub_version, version))
             .unwrap_or(self.stations[index].go_live_allowed);
-        let offset = if let Some(device_now) = &message.device_now {
-            match clock_offset(device_now, now) {
-                Ok(value) => value,
-                Err(()) => return bad("The phone clock could not be read."),
-            }
-        } else {
-            self.stations[index].clock_offset_ms.unwrap_or(0)
-        };
         let since = message
             .roster_version
             .unwrap_or(self.stations[index].roster_version);
@@ -1280,7 +1323,7 @@ impl Hub {
                 "schemaVersion": 1,
                 "type": "sync_result",
                 "laptopNow": now,
-                "clockOffsetMs": offset,
+                "clockOffsetMs": effective_offset,
                 "accepted": accepted,
                 "duplicates": duplicates,
                 "voidsApplied": voids_applied,
@@ -1355,6 +1398,9 @@ impl Hub {
         let Some(index) = self.find_station(secret) else {
             return unauthorized();
         };
+        if self.stations[index].revoked {
+            return forgotten();
+        }
         let Some(since) = query_since(path) else {
             return bad("Roster sync needs a since version.");
         };
@@ -1456,6 +1502,16 @@ struct Stored {
     rider_starts: Vec<RiderStart>,
     #[serde(default)]
     manual_starts: Vec<ManualStart>,
+    #[serde(default)]
+    pair_requests: Vec<Value>,
+    #[serde(default)]
+    pairing_code: Option<String>,
+    #[serde(default)]
+    pairing_code_expires_at: Option<String>,
+    #[serde(default)]
+    discovery_races: Option<Value>,
+    #[serde(default)]
+    race_ended_at: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for WarnSetting {

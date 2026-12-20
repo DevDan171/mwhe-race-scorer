@@ -1,132 +1,272 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { formatTenthClock } from "../format-time";
 import type { StationState } from "../station-state";
-import { Keypad } from "./Keypad";
 
 export function StartBoard({
   state,
-  digits,
   disabled,
-  onDigits,
+  blinkGreen,
   onRow,
-  onRider,
-  onUndo,
+  onUndoRow,
 }: {
   state: StationState;
-  digits: string;
   disabled: boolean;
-  onDigits: (value: string) => void;
+  blinkGreen: boolean;
   onRow: (order: number) => void;
-  onRider: () => void;
-  onUndo: () => void;
+  onUndoRow: () => void;
 }) {
-  const [lateOpen, setLateOpen] = useState(false);
+  const gapSec = state.setup?.rowGapSeconds ?? 60;
   const rows = [...(state.setup?.startRows ?? [])].sort((a, b) => a.order - b.order);
   const sentRows = state.rowStarts
     .filter((entry) => !entry.voided)
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
   const sentOrders = new Set(sentRows.map((entry) => entry.row));
   const pending = rows.filter((row) => !sentOrders.has(row.order));
   const next = pending[0];
   const upcoming = pending.slice(1);
   const lastSent = sentRows[0];
+  const row1Sent = sentRows.find((entry) => entry.row === 1);
+
+  const [autoMode, setAutoMode] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [remainingWhenPausedMs, setRemainingWhenPausedMs] = useState<number | null>(null);
+  const [targetMs, setTargetMs] = useState<number | null>(null);
+  const firedOrderRef = useRef<number | null>(null);
+
+  const riderByNumber = new Map(
+    (state.roster?.riders ?? []).map((rider) => [rider.number, rider]),
+  );
+
+  const lastSentUuid = lastSent?.uuid ?? null;
+  const lastSentTimestamp = lastSent?.timestamp ?? null;
+  const lastSentRow = lastSent?.row ?? null;
+  const nextOrder = next?.order ?? null;
+
+  // Compute the automated next-row target time whenever the last sent row changes.
+  useEffect(() => {
+    if (
+      nextOrder === null ||
+      lastSentUuid === null ||
+      lastSentTimestamp === null ||
+      lastSentRow === null ||
+      !autoMode
+    ) {
+      setTargetMs(null);
+      setPaused(false);
+      setRemainingWhenPausedMs(null);
+      return;
+    }
+    const lastMs = Date.parse(lastSentTimestamp);
+    if (Number.isNaN(lastMs)) {
+      setTargetMs(null);
+      return;
+    }
+    const rowDiff = Math.max(1, nextOrder - lastSentRow);
+    const nextTarget = lastMs + rowDiff * gapSec * 1000;
+    setTargetMs(nextTarget);
+    setPaused(false);
+    setRemainingWhenPausedMs(null);
+    firedOrderRef.current = null;
+  }, [lastSentUuid, lastSentTimestamp, lastSentRow, nextOrder, gapSec, autoMode]);
+
+  // 100ms ticker for smooth 0.1s countdown and automated row firing.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (
+        autoMode &&
+        !paused &&
+        !disabled &&
+        next &&
+        targetMs !== null &&
+        current >= targetMs &&
+        firedOrderRef.current !== next.order
+      ) {
+        firedOrderRef.current = next.order;
+        setCooldownUntil(current + 1500);
+        onRow(next.order);
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [autoMode, paused, disabled, next, targetMs, onRow]);
+
+  function togglePause() {
+    if (!targetMs) return;
+    if (!paused) {
+      setRemainingWhenPausedMs(Math.max(0, targetMs - Date.now()));
+      setPaused(true);
+    } else {
+      const remain = remainingWhenPausedMs ?? gapSec * 1000;
+      setTargetMs(Date.now() + remain);
+      setRemainingWhenPausedMs(null);
+      setPaused(false);
+    }
+  }
+
+  function sendManual(order: number) {
+    if (disabled || Date.now() < cooldownUntil) return;
+    firedOrderRef.current = order;
+    setCooldownUntil(Date.now() + 1500);
+    onRow(order);
+  }
+
+  function projectedIsoFor(rowOrder: number, plannedIso: string | null): string | null {
+    if (lastSent && next && targetMs !== null) {
+      const extraRows = Math.max(0, rowOrder - next.order);
+      const baseMs =
+        paused && remainingWhenPausedMs !== null
+          ? nowMs + remainingWhenPausedMs
+          : targetMs;
+      return new Date(baseMs + extraRows * gapSec * 1000).toISOString();
+    }
+    if (row1Sent) {
+      const base = Date.parse(row1Sent.timestamp);
+      if (!Number.isNaN(base)) {
+        return new Date(base + (rowOrder - 1) * gapSec * 1000).toISOString();
+      }
+    }
+    return plannedIso;
+  }
+
+  const remainingMs =
+    targetMs === null
+      ? null
+      : paused
+        ? (remainingWhenPausedMs ?? 0)
+        : Math.max(0, targetMs - nowMs);
+  const inCooldown = nowMs < cooldownUntil;
 
   return (
-    <section className="stack">
+    <section className={`stack start-board ${blinkGreen ? "blink-green" : ""}`}>
       <article className="up-next">
-        <p className="eyebrow">Up next</p>
+        <div className="row-between">
+          <p className="eyebrow">Up next</p>
+          <label className="auto-toggle">
+            <input
+              type="checkbox"
+              checked={autoMode}
+              onChange={(event) => setAutoMode(event.target.checked)}
+            />
+            <span>Auto rows ({gapSec}s)</span>
+          </label>
+        </div>
         {next ? (
           <>
             <h1>Row {next.order}</h1>
-            <p>{next.classes.join(" · ")}</p>
-            <p>{numbersOf(next.riderNumbers)}</p>
-            <p>{next.startedAt ? clock(next.startedAt) : "No scheduled time"}</p>
+            <p className="row-classes">{next.classes.join(" · ")}</p>
+            <p className="row-riders">
+              {formatRowRiders(next.riderNumbers, riderByNumber)}
+            </p>
+            {remainingMs !== null ? (
+              <div className="countdown-box">
+                <span className="countdown-digits">
+                  {paused ? "PAUSED · " : "Next row in "}
+                  {formatCountdown(remainingMs)}
+                </span>
+                <button type="button" className="btn-compact" onClick={togglePause}>
+                  {paused ? "Resume" : "Pause / Hold"}
+                </button>
+              </div>
+            ) : (
+              <p className="muted">
+                {next.startedAt
+                  ? `Planned: ${formatTenthClock(next.startedAt)}`
+                  : "Tap Start Row 1 to launch the race"}
+              </p>
+            )}
           </>
         ) : (
           <>
-            <h1>No row waiting</h1>
-            <p>Every planned row has been sent.</p>
+            <h1>All rows started</h1>
+            <p>Sync this phone to the base laptop to start the race countdown clock.</p>
           </>
         )}
       </article>
+
       <button
         type="button"
         className="wide start-go"
-        disabled={disabled || !next}
-        onClick={() => next && onRow(next.order)}
+        disabled={disabled || !next || inCooldown}
+        onClick={() => next && sendManual(next.order)}
       >
-        {next ? `START ROW ${next.order}` : "No row to start"}
+        {!next
+          ? "All rows sent"
+          : remainingMs !== null
+            ? `MANUAL START ROW ${next.order} NOW`
+            : `START ROW ${next.order}`}
       </button>
-      <h2>Upcoming</h2>
-      {upcoming.length === 0 ? (
-        <p className="muted">No more rows after this one.</p>
-      ) : (
-        upcoming.map((row) => (
-          <p key={row.order} className="queue-row">
-            Row {row.order} · {row.classes.join(" · ")} · {numbersOf(row.riderNumbers)}
-            {row.startedAt ? ` · ${clock(row.startedAt)}` : ""}
-          </p>
-        ))
-      )}
-      <h2>Sent</h2>
-      {sentRows.length === 0 && state.riderStarts.every((entry) => entry.voided) ? (
-        <p className="muted">No rows sent yet.</p>
-      ) : (
-        <>
-          {state.riderStarts
-            .filter((entry) => !entry.voided)
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-            .map((entry) => (
-              <p key={entry.uuid} className="queue-row">
-                {entry.assignedRow == null
-                  ? `#${entry.riderNumber} — no row, start time used for now`
-                  : `#${entry.riderNumber} added to Row ${entry.assignedRow}, started ${clock(entry.timestamp)}`}
-              </p>
-            ))}
-          {sentRows.map((entry) => (
-            <p key={entry.uuid} className="queue-row">
-              Row {entry.row} · {clock(entry.timestamp)}
+
+      {upcoming.length > 0 ? (
+        <div className="section-card">
+          <h2>Upcoming rows</h2>
+          {upcoming.map((row) => {
+            const proj = projectedIsoFor(row.order, row.startedAt);
+            return (
+              <div key={row.order} className="queue-row">
+                <strong>Row {row.order}</strong> · {row.classes.join(" · ")}
+                {proj ? ` · ${formatTenthClock(proj)}` : ""}
+                <div className="queue-sub">
+                  {formatRowRiders(row.riderNumbers, riderByNumber)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div className="section-card">
+        <h2>
+          Started rows ({sentRows.length}/{rows.length})
+        </h2>
+        {sentRows.length === 0 ? (
+          <p className="muted">No rows started yet.</p>
+        ) : (
+          sentRows.map((entry) => (
+            <div key={entry.uuid} className="queue-row row-between">
+              <span>
+                <strong>Row {entry.row}</strong> · {formatTenthClock(entry.timestamp)}
+              </span>
               {entry.uuid === lastSent?.uuid ? (
                 <button
                   type="button"
                   className="text"
                   disabled={disabled}
-                  onClick={onUndo}
+                  onClick={onUndoRow}
                 >
-                  Undo
+                  Undo Row {entry.row}
                 </button>
               ) : null}
-            </p>
-          ))}
-        </>
-      )}
-      <button
-        type="button"
-        className="wide alt"
-        onClick={() => setLateOpen((open) => !open)}
-      >
-        {lateOpen ? "Hide late starter" : "Late starter"}
-      </button>
-      {lateOpen ? (
-        <Keypad
-          value={digits}
-          disabled={disabled}
-          onChange={onDigits}
-          onPunch={onRider}
-          actionLabel="Start"
-        />
-      ) : null}
+            </div>
+          ))
+        )}
+      </div>
     </section>
   );
 }
 
-function numbersOf(numbers: readonly number[] | undefined): string {
-  if (!numbers || numbers.length === 0) return "No numbers on this row";
-  return `#${numbers.join("  #")}`;
+function formatRowRiders(
+  numbers: readonly number[] | undefined,
+  roster: Map<number, { name: string }>,
+): string {
+  if (!numbers || numbers.length === 0) return "No assigned riders";
+  return numbers
+    .map((num) => {
+      const r = roster.get(num);
+      return r ? `#${num} ${r.name}` : `#${num}`;
+    })
+    .join(", ");
 }
 
-function clock(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function formatCountdown(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalTenths = Math.ceil(clamped / 100);
+  const tenths = totalTenths % 10;
+  const totalSeconds = Math.floor(totalTenths / 10);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}.${tenths}`;
 }

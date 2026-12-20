@@ -14,20 +14,43 @@ import {
  */
 export async function openTauriExecutor(): Promise<SqlExecutor> {
   const db = await Database.load("sqlite:mwhe-hub.db");
+  await db.execute("PRAGMA journal_mode = WAL");
+  await db.execute("PRAGMA busy_timeout = 5000");
+  let writeQueue: Promise<unknown> = Promise.resolve();
+  let insideTransaction = false;
+
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+    if (insideTransaction) return work();
+    const next = writeQueue.then(work, work);
+    writeQueue = next.catch(() => {});
+    return next;
+  }
+
   return {
     async exec(sql: string) {
-      for (const statement of splitSql(sql)) {
-        await db.execute(statement);
-      }
+      return enqueue(async () => {
+        for (const statement of splitSql(sql)) {
+          await db.execute(statement);
+        }
+      });
     },
     async run(sql: string, params: readonly SqlParam[] = []) {
-      await db.execute(toNumberedPlaceholders(sql), [...params]);
+      return enqueue(async () => {
+        await db.execute(toNumberedPlaceholders(sql), [...params]);
+      });
     },
     async all(sql: string, params: readonly SqlParam[] = []) {
       return db.select<SqlRow[]>(toNumberedPlaceholders(sql), [...params]);
     },
     async transaction<T>(work: () => Promise<T>): Promise<T> {
-      return work();
+      return enqueue(async () => {
+        insideTransaction = true;
+        try {
+          return await work();
+        } finally {
+          insideTransaction = false;
+        }
+      });
     },
   };
 }

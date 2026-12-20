@@ -38,7 +38,8 @@ export async function syncWithHub(
   }
   const fetchImpl = input.fetchImpl ?? fetch;
   try {
-    const sentAt = new Date().toISOString();
+    const startedMs = Date.now();
+    const sentAt = input.deviceNow;
     const hello = await postJson(
       fetchImpl,
       `${setup.hubUrl}/sync/pair`,
@@ -51,7 +52,7 @@ export async function syncWithHub(
         raceId: setup.raceId,
         checkId: setup.checkId,
         appVersion: APP_VERSION,
-        deviceNow: input.deviceNow,
+        deviceNow: sentAt,
         batteryPercent: input.batteryPercent,
         rosterVersion: emptyRosterVersion(state),
         unsyncedCount: unsyncedCount(state),
@@ -59,9 +60,11 @@ export async function syncWithHub(
     );
     if (!hello.ok) return refused(state, hello);
     const ack = stationHelloAckSchema.parse(hello.body);
-    const receivedAt = new Date().toISOString();
+    const elapsedMs = Math.max(0, Date.now() - startedMs);
+    const receivedAt = new Date(Date.parse(sentAt) + elapsedMs).toISOString();
     const offset = roundTripOffsetMs(sentAt, receivedAt, ack.laptopNow);
     let next = applyHelloAck(state, { ...ack, clockOffsetMs: offset });
+    const pushNow = receivedAt;
     const pushed = await postJson(
       fetchImpl,
       `${setup.hubUrl}/sync/punches`,
@@ -73,8 +76,8 @@ export async function syncWithHub(
         eventId: setup.eventId,
         raceId: setup.raceId,
         checkId: setup.checkId,
-        sentAt: input.deviceNow,
-        deviceNow: input.deviceNow,
+        sentAt: pushNow,
+        deviceNow: pushNow,
         appVersion: APP_VERSION,
         batteryPercent: input.batteryPercent,
         rosterVersion: emptyRosterVersion(next),
@@ -87,7 +90,7 @@ export async function syncWithHub(
     );
     if (!pushed.ok) return refused(next, pushed);
     const result = syncResultSchema.parse(pushed.body);
-    next = applySyncResult(next, result);
+    next = applySyncResult(next, { ...result, clockOffsetMs: offset });
     return { ok: true, state: next, message: syncMessage(next, ack, result) };
   } catch (error) {
     const message =
@@ -152,6 +155,7 @@ async function postJson(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   let response: Response;
+  let text: string;
   try {
     response = await fetchImpl(url, {
       method: "POST",
@@ -162,13 +166,20 @@ async function postJson(
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    text = await response.text();
   } catch {
     return { ok: false, message: "Laptop didn't answer, try again in range." };
   } finally {
     clearTimeout(timer);
   }
-  const text = await response.text();
-  const parsed: unknown = text ? JSON.parse(text) : null;
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { ok: false, message: "The laptop sent an unexpected reply. Try again." };
+    }
+  }
   if (!response.ok) {
     const error = syncErrorSchema.safeParse(parsed);
     return {

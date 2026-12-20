@@ -334,6 +334,18 @@ export {
 
 export { scoreRace, type ScoreRaceResult } from "./scoring/engine.js";
 export {
+  punchCorrectedIso,
+  registrationsForRace,
+  rowStartCorrectedIso,
+  scoreRaceV1,
+  type V1Cell,
+  type V1Column,
+  type V1ExtraPunch,
+  type V1RiderRow,
+  type V1ScoreInput,
+  type V1ScoreResult,
+} from "./scoring/v1.js";
+export {
   GITHUB_STATION_UPDATE_NAME,
   bytesToBase64,
   checksumMatches,
@@ -357,7 +369,11 @@ export {
   multiLapCount,
   requiredScoringPasses,
 } from "./scoring/end-mode.js";
-export { discoveryFromPackage } from "./sync/discovery.js";
+export {
+  discoveriesFromPackage,
+  discoveryForRace,
+  discoveryFromPackage,
+} from "./sync/discovery.js";
 export { placeLateStarter, placeLateStarters } from "./scoring/late-starter.js";
 export { assignLapPasses, type AssignedPass } from "./scoring/laps.js";
 export {
