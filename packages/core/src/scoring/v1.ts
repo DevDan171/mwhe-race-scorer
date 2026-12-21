@@ -73,6 +73,8 @@ export interface V1RiderRow {
   startTimeMs: number | null;
   startSource: "manual" | "row_tap" | "projected" | "planned" | null;
   checks: number;
+  /** Overall time penalty added to this rider's total time, in whole seconds. */
+  penaltySeconds: number;
   totalTimeSeconds: number | null;
   lastPunchMs: number | null;
   hasMissedCheck: boolean;
@@ -96,6 +98,8 @@ export interface V1ScoreInput {
   includedUnknownNumbers?: readonly number[];
   /** Rider numbers explicitly toggled to Remove from Published Results. */
   excludedRiderNumbers?: readonly number[];
+  /** Time penalties in whole seconds keyed by rider number, added to Total Time. */
+  penaltiesByRider?: Readonly<Record<number, number>>;
   minPassGapMs?: number;
 }
 
@@ -430,9 +434,12 @@ export function scoreRaceV1(input: V1ScoreInput): V1ScoreResult {
       }
     }
 
+    const rawPenalty = input.penaltiesByRider?.[riderNumber] ?? 0;
+    const penaltySeconds =
+      Number.isFinite(rawPenalty) && rawPenalty > 0 ? Math.round(rawPenalty) : 0;
     const totalTimeSeconds =
       startTimeMs !== null && lastPunchMs !== null
-        ? roundTenth((lastPunchMs - startTimeMs) / 1000)
+        ? roundTenth((lastPunchMs - startTimeMs) / 1000 + penaltySeconds)
         : null;
 
     reviewRows.push({
@@ -446,6 +453,7 @@ export function scoreRaceV1(input: V1ScoreInput): V1ScoreResult {
       startTimeMs,
       startSource,
       checks: checksCount,
+      penaltySeconds,
       totalTimeSeconds,
       lastPunchMs,
       hasMissedCheck,

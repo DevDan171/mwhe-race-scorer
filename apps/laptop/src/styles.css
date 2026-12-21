@@ -1089,6 +1089,44 @@ code {
 
 .review-row-unregistered {
   background: #fee2e2 !important;
+  color: #111 !important;
+}
+
+.review-row-unregistered td,
+.review-row-unregistered strong,
+.review-row-unregistered .cell-btn {
+  color: #111 !important;
+}
+
+.review-row-unregistered .cell-btn.muted {
+  color: #374151 !important;
+}
+
+.review-row-unregistered .cell-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  border-color: #111;
+}
+
+.btn.danger {
+  background: #b91c1c;
+  color: #fff;
+  border-color: #991b1b;
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: #991b1b;
+}
+
+.confirm-delete-box {
+  padding: 16px;
+  border: 2px solid #b91c1c !important;
+  background: #fef2f2 !important;
+  color: #111 !important;
+}
+
+.confirm-delete-box strong,
+.confirm-delete-box p {
+  color: #111 !important;
 }
 
 .review-row-excluded {
@@ -1170,10 +1208,11 @@ code {
 }
 
 .results-section {
-  background: #fff;
-  border: 1px solid var(--border, #e5e7eb);
+  background: var(--card);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 16px;
+  color: var(--text);
 }
 
 .results-section h2 {
@@ -1194,7 +1233,7 @@ code {
 
 .split-rank {
   font-weight: 600;
-  color: #4b5563;
+  color: var(--muted);
   font-size: 0.88em;
 }
 
@@ -1259,10 +1298,23 @@ code {
   }
 
   .results-section {
+    background: #fff !important;
+    color: #111 !important;
     border: none !important;
     padding: 0 !important;
     margin-bottom: 18px !important;
     break-inside: avoid;
+  }
+
+  .results-table,
+  .results-table th,
+  .results-table td {
+    color: #111 !important;
+    background: #fff !important;
+  }
+
+  .split-rank {
+    color: #4b5563 !important;
   }
 
   .class-print-break {

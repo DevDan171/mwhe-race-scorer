@@ -8,7 +8,7 @@ import {
   type V1Cell,
   type V1RiderRow,
 } from "@mwhe/core";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatWhen } from "../format";
 import { messageOf } from "../message";
@@ -16,12 +16,15 @@ import { useSync } from "../sync/use-sync";
 import { useHub } from "../use-hub";
 import { Banner, Field } from "../ui";
 import {
+  clearPublishedSnapshot,
   formatClockTenth,
   formatDurationTenth,
+  formatPenaltySeconds,
   isoToLocalTimeInput,
   loadPublishedSnapshot,
   loadReviewConfig,
   localTimeInputToIso,
+  parsePenaltyInput,
   savePublishedSnapshot,
   saveReviewConfig,
   type RaceReviewConfig,
@@ -43,6 +46,12 @@ interface EditingStart {
   hasManual: boolean;
 }
 
+interface EditingPenalty {
+  riderNumber: number;
+  riderName: string;
+  penaltyText: string;
+}
+
 export function Scoring() {
   const hub = useHub();
   const sync = useSync();
@@ -58,6 +67,7 @@ export function Scoring() {
     raceEndTimeOverride: null,
     includedUnknownNumbers: [],
     excludedRiderNumbers: [],
+    penaltiesByRider: {},
   });
   const [endTimeInput, setEndTimeInput] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -76,16 +86,24 @@ export function Scoring() {
   // Edit modals
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
   const [editingStart, setEditingStart] = useState<EditingStart | null>(null);
+  const [editingPenalty, setEditingPenalty] = useState<EditingPenalty | null>(null);
+
+  // Row selection & bulk delete confirmation
+  const [selectedRiders, setSelectedRiders] = useState<number[]>([]);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Load saved review config when event/race changes
+  // Load saved review config and reset selection when event/race changes
   useEffect(() => {
     if (!eventId || !activeRaceId) return;
     const loaded = loadReviewConfig(eventId, activeRaceId);
     setReviewConfig(loaded);
+    setSelectedRiders([]);
+    setConfirmDeleteOpen(false);
   }, [eventId, activeRaceId]);
 
   // 1-second live clock ticker for timed-race remaining countdown
@@ -121,6 +139,7 @@ export function Scoring() {
       raceEndTimeOverride: reviewConfig.raceEndTimeOverride,
       includedUnknownNumbers: reviewConfig.includedUnknownNumbers,
       excludedRiderNumbers: reviewConfig.excludedRiderNumbers,
+      penaltiesByRider: reviewConfig.penaltiesByRider,
       minPassGapMs: sync.view?.settings.minPassGapMs ?? DEFAULT_MIN_PASS_GAP_MS,
     });
   }, [
@@ -417,6 +436,39 @@ export function Scoring() {
     }
   }
 
+  async function handleSavePenalty() {
+    if (!editingPenalty) return;
+    setError(null);
+    const seconds = parsePenaltyInput(editingPenalty.penaltyText);
+    if (seconds === null || seconds < 0) {
+      setError("Enter penalty as MM:SS (e.g. 2:00) or whole seconds (e.g. 120).");
+      return;
+    }
+    const nextPenalties = { ...reviewConfig.penaltiesByRider };
+    const previousSeconds = nextPenalties[editingPenalty.riderNumber] ?? 0;
+    if (seconds === 0) {
+      delete nextPenalties[editingPenalty.riderNumber];
+    } else {
+      nextPenalties[editingPenalty.riderNumber] = seconds;
+    }
+    updateConfig({ ...reviewConfig, penaltiesByRider: nextPenalties });
+    await logChangelog(
+      seconds === 0
+        ? `Cleared time penalty for #${editingPenalty.riderNumber}`
+        : `Set time penalty ${formatPenaltySeconds(seconds)} for #${editingPenalty.riderNumber}`,
+      String(editingPenalty.riderNumber),
+      "change",
+      { penaltySeconds: previousSeconds },
+      { penaltySeconds: seconds },
+    );
+    setNotice(
+      seconds === 0
+        ? `Cleared penalty for #${editingPenalty.riderNumber}.`
+        : `Added ${formatPenaltySeconds(seconds)} time penalty to #${editingPenalty.riderNumber}.`,
+    );
+    setEditingPenalty(null);
+  }
+
   function handlePublishResults() {
     const prev = loadPublishedSnapshot(eventId, selectedRace!.id);
     const snapshot = {
@@ -458,6 +510,111 @@ export function Scoring() {
     }
     return true;
   });
+
+  const selectedSet = new Set(selectedRiders);
+  const visibleNumbers = filteredRows.map((row) => row.riderNumber);
+  const allVisibleSelected =
+    visibleNumbers.length > 0 && visibleNumbers.every((num) => selectedSet.has(num));
+  const someVisibleSelected =
+    !allVisibleSelected && visibleNumbers.some((num) => selectedSet.has(num));
+
+  function toggleSelectAll() {
+    setConfirmDeleteOpen(false);
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleNumbers);
+      setSelectedRiders((prev) => prev.filter((num) => !visibleSet.has(num)));
+    } else {
+      setSelectedRiders((prev) => Array.from(new Set([...prev, ...visibleNumbers])));
+    }
+  }
+
+  function toggleSelectRider(riderNumber: number) {
+    setConfirmDeleteOpen(false);
+    setSelectedRiders((prev) =>
+      prev.includes(riderNumber)
+        ? prev.filter((num) => num !== riderNumber)
+        : [...prev, riderNumber],
+    );
+  }
+
+  const selectedPunchesToDelete = eventPunches.filter(
+    (punch) =>
+      !punch.voided &&
+      !punch.practice &&
+      (!punch.raceId || punch.raceId === selectedRace.id) &&
+      selectedSet.has(punch.riderNumber),
+  );
+  const deletingAllRows =
+    scored.reviewRows.length > 0 &&
+    scored.reviewRows.every((row) => selectedSet.has(row.riderNumber));
+
+  async function handleConfirmBulkDelete() {
+    if (selectedRiders.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const manualStartsSet = new Set(
+        (sync.view?.manualStarts ?? []).map((entry) => entry.riderNumber),
+      );
+      for (const punch of selectedPunchesToDelete) {
+        await sync.voidPunch(punch.uuid);
+      }
+      for (const riderNumber of selectedRiders) {
+        if (manualStartsSet.has(riderNumber)) {
+          await sync.clearManualStart(riderNumber);
+        }
+      }
+      const remainingPunches = eventPunches.filter(
+        (punch) =>
+          !punch.voided &&
+          !punch.practice &&
+          (!punch.raceId || punch.raceId === selectedRace!.id) &&
+          !selectedSet.has(punch.riderNumber),
+      );
+      if (deletingAllRows || remainingPunches.length === 0) {
+        clearPublishedSnapshot(eventId, selectedRace!.id);
+      }
+      const nextPenalties = { ...reviewConfig.penaltiesByRider };
+      for (const riderNumber of selectedRiders) {
+        delete nextPenalties[riderNumber];
+      }
+      updateConfig({
+        ...reviewConfig,
+        includedUnknownNumbers: reviewConfig.includedUnknownNumbers.filter(
+          (n) => !selectedSet.has(n),
+        ),
+        excludedRiderNumbers: reviewConfig.excludedRiderNumbers.filter(
+          (n) => !selectedSet.has(n),
+        ),
+        penaltiesByRider: nextPenalties,
+      });
+      await logChangelog(
+        deletingAllRows
+          ? `Deleted all punches (${selectedPunchesToDelete.length}) for ${selectedRace!.name}`
+          : `Deleted ${selectedPunchesToDelete.length} punch(es) for ${selectedRiders.length} selected rider(s)`,
+        selectedRace!.id,
+        "delete",
+        {
+          riderNumbers: selectedRiders,
+          punchCount: selectedPunchesToDelete.length,
+        },
+        null,
+      );
+      const deletedRidersCount = selectedRiders.length;
+      const deletedPunchesCount = selectedPunchesToDelete.length;
+      setSelectedRiders([]);
+      setConfirmDeleteOpen(false);
+      setNotice(
+        deletingAllRows
+          ? `Deleted all ${deletedPunchesCount} punch(es) and cleared published results for ${selectedRace!.name}.`
+          : `Deleted ${deletedPunchesCount} punch(es) across ${deletedRidersCount} rider(s).`,
+      );
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // Live timed-race remaining countdown
   const endMs = scored.effectiveRaceEndTimeIso
@@ -643,11 +800,64 @@ export function Scoring() {
             />
             <span>Needs attention only (Red / N/A / After End)</span>
           </label>
+          <button
+            type="button"
+            className="btn small danger"
+            disabled={busy || selectedRiders.length === 0}
+            onClick={() => setConfirmDeleteOpen(true)}
+          >
+            {deletingAllRows
+              ? `Delete All Punches (${selectedRiders.length})`
+              : `Delete Selected (${selectedRiders.length})`}
+          </button>
           <span className="hint" style={{ marginLeft: "auto" }}>
             Showing {filteredRows.length} of {scored.reviewRows.length} riders
           </span>
         </div>
       </section>
+
+      {/* Irreversible Bulk Delete Confirmation Warning */}
+      {confirmDeleteOpen && selectedRiders.length > 0 ? (
+        <section
+          className="card confirm-delete-box"
+          role="alertdialog"
+          aria-modal="false"
+        >
+          <div>
+            <strong>Warning: Permanent Deletion</strong>
+            <p style={{ margin: "6px 0 0" }}>
+              You are about to delete{" "}
+              <strong>
+                {deletingAllRows
+                  ? `all punches (${selectedPunchesToDelete.length}) and published results for ${selectedRace.name}`
+                  : `${selectedPunchesToDelete.length} punch(es) and manual start times for ${selectedRiders.length} selected rider${selectedRiders.length === 1 ? "" : "s"}`}
+              </strong>
+              .{" "}
+              <strong>
+                All selected data will be deleted and will not be recoverable.
+              </strong>
+            </p>
+          </div>
+          <div className="row" style={{ gap: 8, marginTop: 10 }}>
+            <button
+              type="button"
+              className="btn danger"
+              disabled={busy}
+              onClick={() => void handleConfirmBulkDelete()}
+            >
+              {busy ? "Deleting…" : "Yes, Delete Permanently"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       {/* Inline Edit Punch Dialog */}
       {editingCell ? (
@@ -772,12 +982,90 @@ export function Scoring() {
         </section>
       ) : null}
 
+      {/* Inline Edit Time Penalty Dialog */}
+      {editingPenalty ? (
+        <section
+          className="card"
+          style={{ padding: 14, borderColor: "#111", borderWidth: 2 }}
+        >
+          <div
+            className="row"
+            style={{
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            <strong>
+              Time Penalty — #{editingPenalty.riderNumber} {editingPenalty.riderName}
+            </strong>
+            <div className="row" style={{ gap: 8, alignItems: "center" }}>
+              <input
+                style={{ width: 150 }}
+                value={editingPenalty.penaltyText}
+                onChange={(event) =>
+                  setEditingPenalty({
+                    ...editingPenalty,
+                    penaltyText: event.target.value,
+                  })
+                }
+                placeholder="MM:SS or seconds (e.g. 2:00)"
+                aria-label="Time penalty"
+              />
+              <button
+                type="button"
+                className="btn primary small"
+                disabled={busy}
+                onClick={() => void handleSavePenalty()}
+              >
+                Save Penalty
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                disabled={busy}
+                onClick={() => {
+                  const nextPenalties = { ...reviewConfig.penaltiesByRider };
+                  delete nextPenalties[editingPenalty.riderNumber];
+                  updateConfig({ ...reviewConfig, penaltiesByRider: nextPenalties });
+                  setNotice(`Cleared penalty for #${editingPenalty.riderNumber}.`);
+                  setEditingPenalty(null);
+                }}
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setEditingPenalty(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {/* Main CRUD Rider-by-Checkpoint Table */}
       <section className="card" style={{ padding: 0 }}>
         <div className="table-wrap">
           <table className="table review-table">
             <thead>
               <tr>
+                <th style={{ width: 34 }}>
+                  <input
+                    ref={(node) => {
+                      selectAllRef.current = node;
+                      if (node) node.indeterminate = someVisibleSelected;
+                    }}
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAll}
+                    aria-label="Select all rows"
+                    title="Select all rows"
+                  />
+                </th>
                 <th>Rider #</th>
                 <th>Rider Name</th>
                 <th>Class</th>
@@ -785,6 +1073,7 @@ export function Scoring() {
                 {scored.columns.map((col) => (
                   <th key={col.key}>{col.label}</th>
                 ))}
+                <th>Time Penalty</th>
                 <th>Extra / Cutoff</th>
                 <th>Output</th>
               </tr>
@@ -801,6 +1090,14 @@ export function Scoring() {
                         : ""
                   }
                 >
+                  <td>
+                    <input
+                      type="checkbox"
+                      checked={selectedSet.has(row.riderNumber)}
+                      onChange={() => toggleSelectRider(row.riderNumber)}
+                      aria-label={`Select rider #${row.riderNumber}`}
+                    />
+                  </td>
                   <td>
                     <strong>#{row.riderNumber}</strong>
                   </td>
@@ -897,6 +1194,33 @@ export function Scoring() {
                       </td>
                     );
                   })}
+                  <td>
+                    <button
+                      type="button"
+                      className={`cell-btn ${row.penaltySeconds > 0 ? "mono" : "muted"}`}
+                      style={
+                        row.penaltySeconds > 0
+                          ? { color: "#b45309", fontWeight: 800 }
+                          : undefined
+                      }
+                      title="Click to add, edit, or clear overall time penalty"
+                      onClick={() =>
+                        setEditingPenalty({
+                          riderNumber: row.riderNumber,
+                          riderName: row.name,
+                          penaltyText:
+                            row.penaltySeconds > 0
+                              ? formatPenaltySeconds(row.penaltySeconds).replace(
+                                  /^\+/,
+                                  "",
+                                )
+                              : "",
+                        })
+                      }
+                    >
+                      {formatPenaltySeconds(row.penaltySeconds)}
+                    </button>
+                  </td>
                   <td>
                     {row.extraPunches.length === 0 ? (
                       "—"

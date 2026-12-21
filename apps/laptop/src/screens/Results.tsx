@@ -7,6 +7,7 @@ import { Banner } from "../ui";
 import {
   formatClockTenth,
   formatDurationTenth,
+  formatPenaltySeconds,
   loadPublishedSnapshot,
 } from "../v1-results-store";
 
@@ -183,6 +184,7 @@ function ResultsTable({
   rankMode: "overall" | "class";
   showSplitRank: boolean;
 }) {
+  const anyPenalty = rows.some((row) => (row.penaltySeconds ?? 0) > 0);
   return (
     <div className="results-table-wrap">
       <table className="table results-table">
@@ -194,6 +196,7 @@ function ResultsTable({
             <th>Class</th>
             <th>Chks</th>
             <th>Total Time</th>
+            {anyPenalty ? <th>Penalty</th> : null}
             <th>Start Time</th>
             {columns.map((col) => (
               <th key={col.key}>{col.label}</th>
@@ -218,6 +221,18 @@ function ResultsTable({
                   <strong>{row.checks}</strong>
                 </td>
                 <td className="mono">{formatDurationTenth(row.totalTimeSeconds)}</td>
+                {anyPenalty ? (
+                  <td
+                    className="mono"
+                    style={
+                      (row.penaltySeconds ?? 0) > 0
+                        ? { color: "#b45309", fontWeight: 800 }
+                        : undefined
+                    }
+                  >
+                    {formatPenaltySeconds(row.penaltySeconds ?? 0)}
+                  </td>
+                ) : null}
                 <td className="mono">{formatClockTenth(row.startTimeIso)}</td>
                 {columns.map((col) => {
                   const cell = row.cells[col.key];

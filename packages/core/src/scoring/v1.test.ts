@@ -191,4 +191,35 @@ describe("scoreRaceV1", () => {
     });
     expect(includedScore.overallResults.some((r) => r.riderNumber === 9999)).toBe(true);
   });
+
+  it("adds rider time penalties to Total Time and re-ranks accordingly", () => {
+    const pack = createSampleRacePackage();
+    const race = pack.races[0]!;
+    const checkId = race.checks[0]!.id;
+    const r1 = pack.registrations[0]!.riderNumber;
+    const r2 = pack.registrations[1]!.riderNumber;
+    const rowStarts = [
+      makeRowStart(1, "2026-06-14T14:00:00.000Z", race.id),
+      makeRowStart(2, "2026-06-14T14:00:00.000Z", race.id),
+    ];
+    // r1 is 30s faster on the clock, but receives a 120s penalty -> r2 wins
+    const punches = [
+      makePunch("p1", r1, checkId, "2026-06-14T14:10:00.000Z", { raceId: race.id }),
+      makePunch("p2", r2, checkId, "2026-06-14T14:10:30.000Z", { raceId: race.id }),
+    ];
+
+    const scored = scoreRaceV1({
+      racePackage: pack,
+      raceId: race.id,
+      punches,
+      rowStarts,
+      penaltiesByRider: { [r1]: 120 },
+    });
+
+    expect(scored.overallResults[0]!.riderNumber).toBe(r2);
+    expect(scored.overallResults[0]!.totalTimeSeconds).toBe(630);
+    expect(scored.overallResults[1]!.riderNumber).toBe(r1);
+    expect(scored.overallResults[1]!.penaltySeconds).toBe(120);
+    expect(scored.overallResults[1]!.totalTimeSeconds).toBe(720);
+  });
 });

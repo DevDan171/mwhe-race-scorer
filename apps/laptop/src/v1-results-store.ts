@@ -4,6 +4,8 @@ export interface RaceReviewConfig {
   raceEndTimeOverride: string | null;
   includedUnknownNumbers: number[];
   excludedRiderNumbers: number[];
+  /** Whole-second overall time penalties keyed by rider number. */
+  penaltiesByRider: Record<number, number>;
 }
 
 export interface PublishedRaceSnapshot {
@@ -21,16 +23,26 @@ const REVIEW_PREFIX = "mwhe-v1-review:";
 const PUBLISHED_PREFIX = "mwhe-v1-published:";
 
 export function loadReviewConfig(eventId: string, raceId: string): RaceReviewConfig {
+  const empty: RaceReviewConfig = {
+    raceEndTimeOverride: null,
+    includedUnknownNumbers: [],
+    excludedRiderNumbers: [],
+    penaltiesByRider: {},
+  };
   try {
     const raw = window.localStorage.getItem(`${REVIEW_PREFIX}${eventId}:${raceId}`);
-    if (!raw) {
-      return {
-        raceEndTimeOverride: null,
-        includedUnknownNumbers: [],
-        excludedRiderNumbers: [],
-      };
-    }
+    if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<RaceReviewConfig>;
+    const penaltiesByRider: Record<number, number> = {};
+    if (parsed.penaltiesByRider && typeof parsed.penaltiesByRider === "object") {
+      for (const [k, v] of Object.entries(parsed.penaltiesByRider)) {
+        const num = Number(k);
+        const sec = Number(v);
+        if (Number.isInteger(num) && num > 0 && Number.isFinite(sec) && sec > 0) {
+          penaltiesByRider[num] = Math.round(sec);
+        }
+      }
+    }
     return {
       raceEndTimeOverride:
         typeof parsed.raceEndTimeOverride === "string"
@@ -42,13 +54,10 @@ export function loadReviewConfig(eventId: string, raceId: string): RaceReviewCon
       excludedRiderNumbers: Array.isArray(parsed.excludedRiderNumbers)
         ? parsed.excludedRiderNumbers.filter((n) => Number.isInteger(n))
         : [],
+      penaltiesByRider,
     };
   } catch {
-    return {
-      raceEndTimeOverride: null,
-      includedUnknownNumbers: [],
-      excludedRiderNumbers: [],
-    };
+    return empty;
   }
 }
 
@@ -88,6 +97,14 @@ export function savePublishedSnapshot(snapshot: PublishedRaceSnapshot): void {
     );
   } catch {
     // Ignore storage quota errors in restricted environments.
+  }
+}
+
+export function clearPublishedSnapshot(eventId: string, raceId: string): void {
+  try {
+    window.localStorage.removeItem(`${PUBLISHED_PREFIX}${eventId}:${raceId}`);
+  } catch {
+    // Ignore storage errors in restricted environments.
   }
 }
 
@@ -131,6 +148,39 @@ export function isoToLocalTimeInput(iso: string | null): string {
   const s = String(d.getSeconds()).padStart(2, "0");
   const t = Math.floor(d.getMilliseconds() / 100);
   return `${h}:${m}:${s}.${t}`;
+}
+
+export function formatPenaltySeconds(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "—";
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `+${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+/** Parse a penalty entered as "MM:SS" (e.g. "2:00"), "HH:MM:SS", or whole seconds (e.g. "120"). */
+export function parsePenaltyInput(raw: string): number | null {
+  const clean = raw.trim().replace(/^\+/, "");
+  if (!clean || clean === "0") return 0;
+  if (/^\d+$/.test(clean)) {
+    return Number(clean);
+  }
+  const mmss = /^(\d+):(\d{1,2})$/.exec(clean);
+  if (mmss) {
+    const mins = Number(mmss[1]);
+    const secs = Number(mmss[2]);
+    if (secs > 59) return null;
+    return mins * 60 + secs;
+  }
+  const hhmmss = /^(\d+):(\d{1,2}):(\d{1,2})$/.exec(clean);
+  if (hhmmss) {
+    const hrs = Number(hhmmss[1]);
+    const mins = Number(hhmmss[2]);
+    const secs = Number(hhmmss[3]);
+    if (mins > 59 || secs > 59) return null;
+    return hrs * 3600 + mins * 60 + secs;
+  }
+  return null;
 }
 
 /** Parse a local HH:MM:SS(.t) time onto the calendar date of baseIso (or today). */
