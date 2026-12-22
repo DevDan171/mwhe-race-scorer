@@ -6,6 +6,10 @@ export interface RaceReviewConfig {
   excludedRiderNumbers: number[];
   /** Whole-second overall time penalties keyed by rider number. */
   penaltiesByRider: Record<number, number>;
+  /** ISO timestamp when a rider's start time was deleted. */
+  clearedStartAtByRider: Record<number, string>;
+  /** Synced RowStart UUIDs deleted when clearing all punches for a race. */
+  clearedRowStartUuids: string[];
 }
 
 export interface PublishedRaceSnapshot {
@@ -28,6 +32,8 @@ export function loadReviewConfig(eventId: string, raceId: string): RaceReviewCon
     includedUnknownNumbers: [],
     excludedRiderNumbers: [],
     penaltiesByRider: {},
+    clearedStartAtByRider: {},
+    clearedRowStartUuids: [],
   };
   try {
     const raw = window.localStorage.getItem(`${REVIEW_PREFIX}${eventId}:${raceId}`);
@@ -43,6 +49,18 @@ export function loadReviewConfig(eventId: string, raceId: string): RaceReviewCon
         }
       }
     }
+    const clearedStartAtByRider: Record<number, string> = {};
+    if (
+      parsed.clearedStartAtByRider &&
+      typeof parsed.clearedStartAtByRider === "object"
+    ) {
+      for (const [k, v] of Object.entries(parsed.clearedStartAtByRider)) {
+        const num = Number(k);
+        if (Number.isInteger(num) && num > 0 && typeof v === "string") {
+          clearedStartAtByRider[num] = v;
+        }
+      }
+    }
     return {
       raceEndTimeOverride:
         typeof parsed.raceEndTimeOverride === "string"
@@ -55,6 +73,10 @@ export function loadReviewConfig(eventId: string, raceId: string): RaceReviewCon
         ? parsed.excludedRiderNumbers.filter((n) => Number.isInteger(n))
         : [],
       penaltiesByRider,
+      clearedStartAtByRider,
+      clearedRowStartUuids: Array.isArray(parsed.clearedRowStartUuids)
+        ? parsed.clearedRowStartUuids.filter((id): id is string => typeof id === "string")
+        : [],
     };
   } catch {
     return empty;

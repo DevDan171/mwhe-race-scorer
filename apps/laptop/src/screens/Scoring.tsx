@@ -68,6 +68,8 @@ export function Scoring() {
     includedUnknownNumbers: [],
     excludedRiderNumbers: [],
     penaltiesByRider: {},
+    clearedStartAtByRider: {},
+    clearedRowStartUuids: [],
   });
   const [endTimeInput, setEndTimeInput] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -140,6 +142,8 @@ export function Scoring() {
       includedUnknownNumbers: reviewConfig.includedUnknownNumbers,
       excludedRiderNumbers: reviewConfig.excludedRiderNumbers,
       penaltiesByRider: reviewConfig.penaltiesByRider,
+      clearedStartAtByRider: reviewConfig.clearedStartAtByRider,
+      clearedRowStartUuids: reviewConfig.clearedRowStartUuids,
       minPassGapMs: sync.view?.settings.minPassGapMs ?? DEFAULT_MIN_PASS_GAP_MS,
     });
   }, [
@@ -406,6 +410,11 @@ export function Scoring() {
           startedAt: iso,
         }),
       );
+      if (reviewConfig.clearedStartAtByRider[editingStart.riderNumber]) {
+        const nextCleared = { ...reviewConfig.clearedStartAtByRider };
+        delete nextCleared[editingStart.riderNumber];
+        updateConfig({ ...reviewConfig, clearedStartAtByRider: nextCleared });
+      }
       await logChangelog(
         `Edited start time for #${editingStart.riderNumber}`,
         String(editingStart.riderNumber),
@@ -427,8 +436,47 @@ export function Scoring() {
     setError(null);
     try {
       await sync.clearManualStart(riderNumber);
+      if (reviewConfig.clearedStartAtByRider[riderNumber]) {
+        const nextCleared = { ...reviewConfig.clearedStartAtByRider };
+        delete nextCleared[riderNumber];
+        updateConfig({ ...reviewConfig, clearedStartAtByRider: nextCleared });
+      }
       setEditingStart(null);
       setNotice(`Reset #${riderNumber} to their row start clock.`);
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteSingleStart(riderNumber: number) {
+    setBusy(true);
+    setError(null);
+    try {
+      const hasManual = (sync.view?.manualStarts ?? []).some(
+        (entry) => entry.riderNumber === riderNumber,
+      );
+      if (hasManual) {
+        await sync.clearManualStart(riderNumber);
+      }
+      const nowIso = new Date().toISOString();
+      updateConfig({
+        ...reviewConfig,
+        clearedStartAtByRider: {
+          ...reviewConfig.clearedStartAtByRider,
+          [riderNumber]: nowIso,
+        },
+      });
+      await logChangelog(
+        `Deleted start time for #${riderNumber}`,
+        String(riderNumber),
+        "delete",
+        null,
+        null,
+      );
+      setEditingStart(null);
+      setNotice(`Deleted start time for #${riderNumber}.`);
     } catch (caught) {
       setError(messageOf(caught));
     } finally {
@@ -574,12 +622,26 @@ export function Scoring() {
       if (deletingAllRows || remainingPunches.length === 0) {
         clearPublishedSnapshot(eventId, selectedRace!.id);
       }
+      const nowIso = new Date().toISOString();
       const nextPenalties = { ...reviewConfig.penaltiesByRider };
+      const nextClearedStarts = { ...reviewConfig.clearedStartAtByRider };
       for (const riderNumber of selectedRiders) {
         delete nextPenalties[riderNumber];
+        nextClearedStarts[riderNumber] = nowIso;
       }
+      const nextClearedRowStartUuids = deletingAllRows
+        ? Array.from(
+            new Set([
+              ...reviewConfig.clearedRowStartUuids,
+              ...eventRowStarts
+                .filter((tap) => !tap.raceId || tap.raceId === selectedRace!.id)
+                .map((tap) => tap.uuid),
+            ]),
+          )
+        : reviewConfig.clearedRowStartUuids;
       updateConfig({
         ...reviewConfig,
+        raceEndTimeOverride: deletingAllRows ? null : reviewConfig.raceEndTimeOverride,
         includedUnknownNumbers: reviewConfig.includedUnknownNumbers.filter(
           (n) => !selectedSet.has(n),
         ),
@@ -587,6 +649,8 @@ export function Scoring() {
           (n) => !selectedSet.has(n),
         ),
         penaltiesByRider: nextPenalties,
+        clearedStartAtByRider: nextClearedStarts,
+        clearedRowStartUuids: nextClearedRowStartUuids,
       });
       await logChangelog(
         deletingAllRows
@@ -829,8 +893,8 @@ export function Scoring() {
               You are about to delete{" "}
               <strong>
                 {deletingAllRows
-                  ? `all punches (${selectedPunchesToDelete.length}) and published results for ${selectedRace.name}`
-                  : `${selectedPunchesToDelete.length} punch(es) and manual start times for ${selectedRiders.length} selected rider${selectedRiders.length === 1 ? "" : "s"}`}
+                  ? `all start times, punches (${selectedPunchesToDelete.length}), and published results for ${selectedRace.name}`
+                  : `start times and ${selectedPunchesToDelete.length} punch(es) for ${selectedRiders.length} selected rider${selectedRiders.length === 1 ? "" : "s"}`}
               </strong>
               .{" "}
               <strong>
@@ -959,6 +1023,14 @@ export function Scoring() {
                 onClick={() => void handleSaveStartEdit()}
               >
                 Save Start
+              </button>
+              <button
+                type="button"
+                className="btn small danger"
+                disabled={busy}
+                onClick={() => void handleDeleteSingleStart(editingStart.riderNumber)}
+              >
+                Delete Start Time
               </button>
               {editingStart.hasManual ? (
                 <button

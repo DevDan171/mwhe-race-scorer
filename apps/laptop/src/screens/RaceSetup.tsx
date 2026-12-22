@@ -45,7 +45,15 @@ export function RaceSetup() {
 
   const state = hub.state;
   const race = selected;
-  const unassigned = unassignedInRace(race, state.race.registrations, state.race.races);
+  const plan = planStartOrder(race, state.race.registrations);
+  const seatedNumbers = new Set(
+    plan.rows.flatMap((entry) => entry.riders.map((rider) => rider.riderNumber)),
+  );
+  const unassigned = unassignedInRace(
+    race,
+    state.race.registrations,
+    state.race.races,
+  ).filter((rider) => !seatedNumbers.has(rider.riderNumber));
 
   async function run(action: () => Promise<void>) {
     setError(null);
@@ -57,7 +65,6 @@ export function RaceSetup() {
   }
 
   function ridersOn(order: number) {
-    const plan = planStartOrder(race, state.race.registrations);
     const row = plan.rows.find((entry) => entry.rowNumber === order);
     const numbers = new Set(row?.riders.map((rider) => rider.riderNumber) ?? []);
     return state.race.registrations.filter((registration) =>
@@ -309,6 +316,12 @@ export function RaceSetup() {
             <h2>Not assigned to a row</h2>
             <span className="pill">{unassigned.length} riders</span>
           </div>
+          {unassigned.length === 0 ? (
+            <p className="hint" style={{ marginTop: 10 }}>
+              Every rider in this race is assigned to a start row. Drag any rider chip to
+              move them to another row of the same class.
+            </p>
+          ) : null}
           {groupByClass(unassigned).map(([riderClass, riders]) => {
             const rows = race.startRows.filter((row) => row.classes.includes(riderClass));
             return (

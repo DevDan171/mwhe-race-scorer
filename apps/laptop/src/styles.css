@@ -1087,6 +1087,17 @@ code {
   white-space: nowrap;
 }
 
+input[type="checkbox"] {
+  width: 18px !important;
+  height: 18px !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 4px !important;
+  flex-shrink: 0;
+  cursor: pointer;
+  accent-color: var(--orange);
+}
+
 .review-row-unregistered {
   background: #fee2e2 !important;
   color: #111 !important;

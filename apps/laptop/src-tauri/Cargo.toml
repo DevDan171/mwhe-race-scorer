@@ -1,6 +1,6 @@
 [package]
 name = "mwhe-laptop"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2021"
 description = "MWHE race-day laptop shell."
 rust-version = "1.90"

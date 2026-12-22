@@ -100,6 +100,10 @@ export interface V1ScoreInput {
   excludedRiderNumbers?: readonly number[];
   /** Time penalties in whole seconds keyed by rider number, added to Total Time. */
   penaltiesByRider?: Readonly<Record<number, number>>;
+  /** ISO timestamp when a rider's start time was deleted; older row taps & planned starts are ignored. */
+  clearedStartAtByRider?: Readonly<Record<number, string>>;
+  /** Synced RowStart UUIDs deleted during a race reset. */
+  clearedRowStartUuids?: readonly string[];
   minPassGapMs?: number;
 }
 
@@ -167,18 +171,39 @@ export function scoreRaceV1(input: V1ScoreInput): V1ScoreResult {
     }
   }
 
-  // Filter row starts for this race
+  // Filter row starts for this race (ignoring any row starts explicitly deleted)
+  const clearedRowStartSet = new Set(input.clearedRowStartUuids ?? []);
   const raceRowStarts = dedupeRowStarts(
-    input.rowStarts.filter((tap) => !tap.raceId || tap.raceId === race.id),
+    input.rowStarts.filter(
+      (tap) =>
+        !clearedRowStartSet.has(tap.uuid) && (!tap.raceId || tap.raceId === race.id),
+    ),
   );
   const row1Tap = rowClockFromTaps(1, raceRowStarts);
-  const row1StartIso = row1Tap?.startedAt ?? race.plannedStart ?? null;
+  const row1StartIso =
+    row1Tap?.startedAt ??
+    (clearedRowStartSet.size > 0 ? null : (race.plannedStart ?? null));
   const row1StartMs = row1StartIso ? parseIsoMs(row1StartIso) : null;
+
+  // Track latest active tap createdAt per row so fresh starts after a delete take effect.
+  const latestTapCreatedMsByRow = new Map<number, number>();
+  for (const tap of raceRowStarts) {
+    if (tap.voided) continue;
+    const ms = Date.parse(tap.createdAt);
+    if (Number.isNaN(ms)) continue;
+    const prev = latestTapCreatedMsByRow.get(tap.row) ?? -1;
+    if (ms > prev) latestTapCreatedMsByRow.set(tap.row, ms);
+  }
 
   // Resolve start time for each row
   const rowStartInfo = new Map<
     number,
-    { iso: string; ms: number; source: "row_tap" | "projected" | "planned" }
+    {
+      iso: string;
+      ms: number;
+      source: "row_tap" | "projected" | "planned";
+      tapCreatedMs: number | null;
+    }
   >();
   for (const row of plan.rows) {
     const tap = rowClockFromTaps(row.rowNumber, raceRowStarts);
@@ -187,6 +212,7 @@ export function scoreRaceV1(input: V1ScoreInput): V1ScoreResult {
         iso: tap.startedAt,
         ms: parseIsoMs(tap.startedAt),
         source: "row_tap",
+        tapCreatedMs: latestTapCreatedMsByRow.get(row.rowNumber) ?? null,
       });
     } else if (row1Tap) {
       const projectedIso = rowStartedAt(
@@ -199,13 +225,15 @@ export function scoreRaceV1(input: V1ScoreInput): V1ScoreResult {
           iso: projectedIso,
           ms: parseIsoMs(projectedIso),
           source: "projected",
+          tapCreatedMs: latestTapCreatedMsByRow.get(1) ?? null,
         });
       }
-    } else if (row.startedAt) {
+    } else if (row.startedAt && clearedRowStartSet.size === 0) {
       rowStartInfo.set(row.rowNumber, {
         iso: row.startedAt,
         ms: parseIsoMs(row.startedAt),
         source: "planned",
+        tapCreatedMs: null,
       });
     }
   }
@@ -266,6 +294,17 @@ export function scoreRaceV1(input: V1ScoreInput): V1ScoreResult {
     const rowNumber = rowNumberByRider.get(riderNumber) ?? null;
     const manualIso = manualStartByRider.get(riderNumber) ?? null;
     const rowInfo = rowNumber !== null ? rowStartInfo.get(rowNumber) : undefined;
+    const clearedIso = input.clearedStartAtByRider?.[riderNumber];
+    const clearedMs =
+      clearedIso && !Number.isNaN(Date.parse(clearedIso)) ? Date.parse(clearedIso) : null;
+    const rowInfoIsFresh =
+      clearedMs === null ||
+      (rowInfo?.tapCreatedMs !== null &&
+        rowInfo?.tapCreatedMs !== undefined &&
+        rowInfo.tapCreatedMs > clearedMs);
+    const row1TapCreatedMs = latestTapCreatedMsByRow.get(1) ?? null;
+    const row1IsFresh =
+      clearedMs === null || (row1TapCreatedMs !== null && row1TapCreatedMs > clearedMs);
 
     let startTimeIso: string | null = null;
     let startTimeMs: number | null = null;
@@ -274,11 +313,16 @@ export function scoreRaceV1(input: V1ScoreInput): V1ScoreResult {
       startTimeIso = manualIso;
       startTimeMs = parseIsoMs(manualIso);
       startSource = "manual";
-    } else if (rowInfo) {
+    } else if (rowInfo && rowInfoIsFresh) {
       startTimeIso = rowInfo.iso;
       startTimeMs = rowInfo.ms;
       startSource = rowInfo.source;
-    } else if (unregisteredForRace && row1StartIso && row1StartMs !== null) {
+    } else if (
+      unregisteredForRace &&
+      row1StartIso &&
+      row1StartMs !== null &&
+      row1IsFresh
+    ) {
       startTimeIso = row1StartIso;
       startTimeMs = row1StartMs;
       startSource = row1Tap ? "projected" : "planned";

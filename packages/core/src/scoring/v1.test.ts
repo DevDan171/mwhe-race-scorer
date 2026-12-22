@@ -222,4 +222,62 @@ describe("scoreRaceV1", () => {
     expect(scored.overallResults[1]!.penaltySeconds).toBe(120);
     expect(scored.overallResults[1]!.totalTimeSeconds).toBe(720);
   });
+
+  it("clears rider and row start times on delete, and accepts fresh row starts afterward", () => {
+    const pack = createSampleRacePackage();
+    const race = pack.races[0]!;
+    const r1 = pack.registrations[0]!.riderNumber;
+    const r2 = pack.registrations[1]!.riderNumber;
+    const oldRowStart = makeRowStart(1, "2026-06-14T14:00:00.000Z", race.id);
+
+    // Clearing r1's start hides r1's start while keeping r2's start intact
+    const singleCleared = scoreRaceV1({
+      racePackage: pack,
+      raceId: race.id,
+      punches: [],
+      rowStarts: [oldRowStart],
+      clearedStartAtByRider: { [r1]: "2026-06-14T14:05:00.000Z" },
+    });
+    expect(
+      singleCleared.reviewRows.find((r) => r.riderNumber === r1)?.startTimeIso,
+    ).toBeNull();
+    expect(
+      singleCleared.reviewRows.find((r) => r.riderNumber === r2)?.startTimeIso,
+    ).not.toBeNull();
+
+    // Clearing all row starts resets row1StartIso and every rider's Start Time to null
+    const allCleared = scoreRaceV1({
+      racePackage: pack,
+      raceId: race.id,
+      punches: [],
+      rowStarts: [oldRowStart],
+      clearedRowStartUuids: [oldRowStart.uuid],
+      clearedStartAtByRider: {
+        [r1]: "2026-06-14T14:05:00.000Z",
+        [r2]: "2026-06-14T14:05:00.000Z",
+      },
+    });
+    expect(allCleared.row1StartIso).toBeNull();
+    expect(
+      allCleared.reviewRows.find((r) => r.riderNumber === r1)?.startTimeIso,
+    ).toBeNull();
+
+    // A brand-new RowStart synced after the delete automatically starts fresh
+    const freshRowStart = makeRowStart(1, "2026-06-14T14:10:00.000Z", race.id);
+    const restarted = scoreRaceV1({
+      racePackage: pack,
+      raceId: race.id,
+      punches: [],
+      rowStarts: [oldRowStart, freshRowStart],
+      clearedRowStartUuids: [oldRowStart.uuid],
+      clearedStartAtByRider: {
+        [r1]: "2026-06-14T14:05:00.000Z",
+        [r2]: "2026-06-14T14:05:00.000Z",
+      },
+    });
+    expect(restarted.row1StartIso).toBe("2026-06-14T14:10:00.000Z");
+    expect(restarted.reviewRows.find((r) => r.riderNumber === r1)?.startTimeIso).toBe(
+      "2026-06-14T14:10:00.000Z",
+    );
+  });
 });
